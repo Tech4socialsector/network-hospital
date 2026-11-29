@@ -117,19 +117,32 @@ def get_central_records(filters=None):
 
 @frappe.whitelist()
 def get_status(filters=None):
+	"""Org-side: every individual record of this site's own data, its
+	status, and — for anything not Sent — why, using the same
+	status_detail_reason logic as the pending/failed drill-downs elsewhere
+	on this page, so there's never a record shown as Pending/Failed with
+	no explanation attached. An optional reference_doctype filter narrows
+	this to exactly one record type (used by the per-card drill-down);
+	left out, every type in `group` (or all of them) comes back."""
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	status = (filters.get("status") or "").strip()
 	from_date = (filters.get("from_date") or "").strip()
 	to_date = (filters.get("to_date") or "").strip()
 	group = (filters.get("group") or "").strip()
+	reference_doctype = (filters.get("reference_doctype") or "").strip()
 
 	rows = []
 	for doctype, label, _org_field, _hospital_field, doc_group in DOCTYPES:
 		if group and group != doc_group:
 			continue
+		if reference_doctype and doctype != reference_doctype:
+			continue
+		fields = ["name", "pushed_to_central", "central_push_error", "central_pushed_at", "modified"]
+		if doctype == "Patient Claim Form":
+			fields.append("approval_status")
 		docs = frappe.get_all(
 			doctype,
-			fields=["name", "pushed_to_central", "central_push_error", "central_pushed_at", "modified"],
+			fields=fields,
 			order_by="modified desc",
 			limit_page_length=MAX_ROWS,
 		)
@@ -164,6 +177,7 @@ def get_status(filters=None):
 					"type": label,
 					"status": row_status,
 					"error": d.central_push_error,
+					"reason": "" if row_status == "Sent" else status_detail_reason(doctype, d),
 					"pushed_at": d.central_pushed_at,
 					"modified": d.modified,
 				}
@@ -196,43 +210,6 @@ def get_summary():
 		}
 
 	return {"counts": counts}
-
-
-@frappe.whitelist()
-def get_intake_by_organization():
-	"""How much data this site actually holds from each partner
-	organization — meaningful mainly on the central site, where records
-	from many organizations accumulate in one place."""
-	registration_counts = {
-		r.organization: r.count
-		for r in frappe.get_all(
-			"Patient Registration",
-			filters={"organization": ["is", "set"]},
-			fields=["organization", {"COUNT": "name", "as": "count"}],
-			group_by="organization",
-		)
-	}
-	claim_counts = {
-		r.organization: r.count
-		for r in frappe.get_all(
-			"Patient Claim Form",
-			filters={"organization": ["is", "set"]},
-			fields=["organization", {"COUNT": "name", "as": "count"}],
-			group_by="organization",
-		)
-	}
-
-	organizations = set(registration_counts) | set(claim_counts)
-	rows = [
-		{
-			"organization": org,
-			"registrations": registration_counts.get(org, 0),
-			"claims": claim_counts.get(org, 0),
-		}
-		for org in organizations
-	]
-	rows.sort(key=lambda r: r["registrations"] + r["claims"], reverse=True)
-	return rows
 
 
 @frappe.whitelist()
@@ -324,10 +301,13 @@ def get_central_deletion_summary():
 def get_central_deletions(filters=None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	organization = (filters.get("organization") or "").strip()
+	reference_doctype = (filters.get("reference_doctype") or "").strip()
 
 	doc_filters = {}
 	if organization:
 		doc_filters["organization"] = organization
+	if reference_doctype:
+		doc_filters["reference_doctype"] = reference_doctype
 
 	rows = frappe.get_all(
 		"Central Sync Deletion Log",
@@ -389,6 +369,22 @@ def get_org_status_summary(filters=None):
 		fields=["organization", "reference_doctype", "total", "sent", "pending", "failed", "reported_at"],
 		order_by="organization asc, reference_doctype asc",
 	)
+
+	# How many of each organization+type were deleted after they'd already
+	# synced — folded in here so the Partner Organizations table can show
+	# the complete picture (real total / shared / pending / failed /
+	# deleted) in one row, instead of a separate table someone has to
+	# cross-reference by organization themselves.
+	deletion_counts = {
+		(d.organization, d.reference_doctype): d.count
+		for d in frappe.get_all(
+			"Central Sync Deletion Log",
+			filters=doc_filters,
+			fields=["organization", "reference_doctype", {"COUNT": "name", "as": "count"}],
+			group_by="organization, reference_doctype",
+		)
+	}
+
 	return [
 		{
 			"organization": r.organization,
@@ -398,6 +394,7 @@ def get_org_status_summary(filters=None):
 			"sent": r.sent,
 			"pending": r.pending,
 			"failed": r.failed,
+			"deleted": deletion_counts.get((r.organization, r.reference_doctype), 0),
 			"reported_at": r.reported_at,
 			"reason": _reason_rollup(r.organization, r.reference_doctype),
 		}

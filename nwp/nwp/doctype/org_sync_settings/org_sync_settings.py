@@ -1,5 +1,5 @@
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import frappe
 import requests
@@ -84,7 +84,14 @@ def _should_run_now(settings):
 		today = now_datetime().date()
 		target = datetime.combine(today, get_time(settings.sync_time or "05:00:00"))
 		now = datetime.combine(today, now_datetime().time())
-		return target <= now < target + timedelta(minutes=15)
+		# Not an upper-bounded window — the */15 cron tick that lines up
+		# with the target time is the usual trigger, but if that one tick
+		# is ever late (worker backlog, a deploy in progress, anything),
+		# this must still catch on the next tick the same day rather than
+		# silently giving up on the whole day with nothing logged. The
+		# once-per-day guard above (last_scheduled_run_at) is what stops
+		# this from firing repeatedly once it's run.
+		return now >= target
 
 	interval_minutes = max(15, cint(settings.poll_interval_minutes) or 60)
 	if not settings.last_scheduled_run_at:

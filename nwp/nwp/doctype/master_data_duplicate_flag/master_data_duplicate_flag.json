@@ -1,0 +1,112 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-27 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "reference_doctype",
+  "new_name",
+  "matched_existing",
+  "similarity",
+  "column_break_mddf",
+  "organization",
+  "flagged_at",
+  "status",
+  "resolution_note"
+ ],
+ "fields": [
+  {
+   "description": "Which master doctype this near-duplicate was found in.",
+   "fieldname": "reference_doctype",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Reference Doctype",
+   "options": "State List\nDistrict List\nOrganization Name\nHospital With Organization\nType of service\nDoctor\nApprove Status\nOther Donor Name\nFinancial Year",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "The new master record central just created because no exact name match existed.",
+   "fieldname": "new_name",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "Newly Created Record",
+   "options": "reference_doctype",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "The existing record this new one closely resembles — likely the same real-world entity under a slightly different spelling.",
+   "fieldname": "matched_existing",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "Possibly The Same As",
+   "options": "reference_doctype",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "How close the two names are (100 = identical apart from case/spacing).",
+   "fieldname": "similarity",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Similarity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_mddf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Which partner organization pushed the record that caused this new master to be created.",
+   "fieldname": "organization",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Organization",
+   "read_only": 1
+  },
+  {
+   "fieldname": "flagged_at",
+   "fieldtype": "Datetime",
+   "label": "Flagged At",
+   "read_only": 1
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Open\nResolved\nIgnored"
+  },
+  {
+   "description": "Optional note on what was done — e.g. merged into the existing record, or confirmed these are genuinely two different entities.",
+   "fieldname": "resolution_note",
+   "fieldtype": "Small Text",
+   "label": "Resolution Note"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-11-27 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "NWP",
+ "name": "Master Data Duplicate Flag",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

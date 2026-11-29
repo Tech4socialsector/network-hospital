@@ -1,6 +1,10 @@
 import base64
+import re
+from difflib import SequenceMatcher
 
 import frappe
+
+DUPLICATE_SIMILARITY_THRESHOLD = 0.84
 
 ALLOWED_DOCTYPES = {
 	"Patient Registration",
@@ -21,7 +25,63 @@ def _source_org():
 	return org
 
 
-def _get_or_create_link(doctype, value, filters=None):
+def _normalize_master_name(value):
+	value = value.lower().strip()
+	value = re.sub(r"[^a-z0-9]+", " ", value)
+	return re.sub(r"\s+", " ", value).strip()
+
+
+def _find_possible_duplicate(doctype, value):
+	"""Compares `value` (not yet created) against every existing record of
+	`doctype` and returns the closest match if it's close enough to likely
+	be the same real-world entity under a different spelling — e.g. a typo
+	on the organization's own site. Must run BEFORE the new record is
+	created, so it's never compared against itself."""
+	normalized_new = _normalize_master_name(value)
+	if not normalized_new:
+		return None, 0.0
+
+	best_match, best_ratio = None, 0.0
+	for existing in frappe.get_all(doctype, pluck="name"):
+		if existing == value:
+			continue
+		normalized_existing = _normalize_master_name(existing)
+		ratio = (
+			1.0
+			if normalized_existing == normalized_new
+			else SequenceMatcher(None, normalized_new, normalized_existing).ratio()
+		)
+		if ratio > best_ratio:
+			best_match, best_ratio = existing, ratio
+
+	if best_match and best_ratio >= DUPLICATE_SIMILARITY_THRESHOLD:
+		return best_match, best_ratio
+	return None, 0.0
+
+
+def _flag_possible_duplicate(doctype, value, matched_existing, ratio, source_org):
+	"""Best-effort only, called AFTER the new master record has actually
+	been created (its Dynamic Link fields need it to exist) — never blocks,
+	alters, or rejects the sync itself; a failure here is logged and
+	swallowed, same as the status-report side channel."""
+	try:
+		frappe.get_doc(
+			{
+				"doctype": "Master Data Duplicate Flag",
+				"reference_doctype": doctype,
+				"new_name": value,
+				"matched_existing": matched_existing,
+				"organization": source_org,
+				"similarity": round(ratio * 100, 1),
+				"flagged_at": frappe.utils.now_datetime(),
+				"status": "Open",
+			}
+		).insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(title="Master Data Duplicate Flag failed")
+
+
+def _get_or_create_link(doctype, value, filters=None, source_org=None):
 	"""Central aggregates from many different organizations, each of which
 	can introduce a state/district/hospital name central has never seen
 	before — so a missing Link target here isn't an error, it just means
@@ -47,6 +107,10 @@ def _get_or_create_link(doctype, value, filters=None):
 				frappe.db.set_value(doctype, value, fieldname, val)
 		return value
 
+	# Checked against the existing records *before* the new one is created
+	# below, so the new record is never compared against itself.
+	matched_existing, ratio = _find_possible_duplicate(doctype, value)
+
 	doc = frappe.new_doc(doctype)
 	doc.name = value
 	if filters:
@@ -57,18 +121,25 @@ def _get_or_create_link(doctype, value, filters=None):
 		# Organization) silently ignores a pre-set name and generates a
 		# random hash instead — force it to the intended name afterward.
 		frappe.rename_doc(doctype, doc.name, value, force=True)
+
+	if matched_existing:
+		_flag_possible_duplicate(doctype, value, matched_existing, ratio, source_org)
+
 	return value
 
 
-def _resolve_registration_links(data):
+def _resolve_registration_links(data, source_org=None):
 	"""Patient Registration links to State List / District List / Hospital
 	With Organization — all three can be brand new to central the first
 	time any given organization's data arrives."""
 	if data.get("state"):
-		data["state"] = _get_or_create_link("State List", data["state"])
+		data["state"] = _get_or_create_link("State List", data["state"], source_org=source_org)
 	if data.get("district"):
 		data["district"] = _get_or_create_link(
-			"District List", data["district"], {"state": data.get("state")} if data.get("state") else None
+			"District List",
+			data["district"],
+			{"state": data.get("state")} if data.get("state") else None,
+			source_org=source_org,
 		)
 	if data.get("organization"):
 		# Not a Link field on Patient Registration itself (plain Data,
@@ -77,7 +148,7 @@ def _resolve_registration_links(data):
 		# Organization's own "organization" Link field is set from it, just
 		# below (must run first, or that Link field fails validation
 		# against a value that doesn't exist yet).
-		_get_or_create_link("Organization Name", data["organization"])
+		_get_or_create_link("Organization Name", data["organization"], source_org=source_org)
 	if data.get("hospital_name"):
 		# Hospital With Organization has its own "organization" field — if a
 		# brand new hospital gets auto-created here without it, this
@@ -91,10 +162,11 @@ def _resolve_registration_links(data):
 			"Hospital With Organization",
 			data["hospital_name"],
 			{"organization": data.get("organization")} if data.get("organization") else None,
+			source_org=source_org,
 		)
 
 
-def _resolve_claim_links(data):
+def _resolve_claim_links(data, source_org=None):
 	"""Patient Claim Form links to Type of service / Doctor / Approve
 	Status / Organization / Other Donor Name — all five can be brand new
 	to central. Organization and Other Donor Name were missing from this
@@ -106,13 +178,21 @@ def _resolve_claim_links(data):
 	insert and was rejected outright, every time, since nothing ever
 	created that missing master record."""
 	if data.get("type_of_service"):
-		data["type_of_service"] = _get_or_create_link("Type of service", data["type_of_service"])
+		data["type_of_service"] = _get_or_create_link(
+			"Type of service", data["type_of_service"], source_org=source_org
+		)
 	if data.get("treating_doctor_name"):
-		data["treating_doctor_name"] = _get_or_create_link("Doctor", data["treating_doctor_name"])
+		data["treating_doctor_name"] = _get_or_create_link(
+			"Doctor", data["treating_doctor_name"], source_org=source_org
+		)
 	if data.get("approval_status"):
-		data["approval_status"] = _get_or_create_link("Approve Status", data["approval_status"])
+		data["approval_status"] = _get_or_create_link(
+			"Approve Status", data["approval_status"], source_org=source_org
+		)
 	if data.get("organization"):
-		data["organization"] = _get_or_create_link("Organization Name", data["organization"])
+		data["organization"] = _get_or_create_link(
+			"Organization Name", data["organization"], source_org=source_org
+		)
 	if data.get("organization_copy"):
 		# Despite its name, this field holds the HOSPITAL, not the
 		# organization (fetched from the claim's own registration's
@@ -122,17 +202,22 @@ def _resolve_claim_links(data):
 			"Hospital With Organization",
 			data["organization_copy"],
 			{"organization": data.get("organization")} if data.get("organization") else None,
+			source_org=source_org,
 		)
 	if data.get("other_donor_name"):
-		data["other_donor_name"] = _get_or_create_link("Other Donor Name", data["other_donor_name"])
+		data["other_donor_name"] = _get_or_create_link(
+			"Other Donor Name", data["other_donor_name"], source_org=source_org
+		)
 
 
-def _resolve_budget_links(data):
+def _resolve_budget_links(data, source_org=None):
 	"""Network Hospital Budget links to Hospital With Organization /
 	Organization Name / Financial Year — all three can be brand new to
 	central the first time any given organization's budget data arrives."""
 	if data.get("organization_name"):
-		data["organization_name"] = _get_or_create_link("Organization Name", data["organization_name"])
+		data["organization_name"] = _get_or_create_link(
+			"Organization Name", data["organization_name"], source_org=source_org
+		)
 	if data.get("hospital_name"):
 		# Must run after Organization Name is resolved above — Hospital
 		# With Organization's own "organization" Link field is set from it
@@ -141,16 +226,21 @@ def _resolve_budget_links(data):
 			"Hospital With Organization",
 			data["hospital_name"],
 			{"organization": data.get("organization_name")} if data.get("organization_name") else None,
+			source_org=source_org,
 		)
 	if data.get("financial_year"):
-		data["financial_year"] = _get_or_create_link("Financial Year", data["financial_year"])
+		data["financial_year"] = _get_or_create_link(
+			"Financial Year", data["financial_year"], source_org=source_org
+		)
 
 
-def _resolve_disbursement_links(data):
+def _resolve_disbursement_links(data, source_org=None):
 	"""Budget Disbursement links to Hospital With Organization /
 	Organization Name — same reasoning as _resolve_budget_links."""
 	if data.get("organization"):
-		data["organization"] = _get_or_create_link("Organization Name", data["organization"])
+		data["organization"] = _get_or_create_link(
+			"Organization Name", data["organization"], source_org=source_org
+		)
 	if data.get("hospital_name"):
 		# Must run after Organization Name is resolved above — see
 		# _resolve_budget_links for why the order matters here.
@@ -158,6 +248,7 @@ def _resolve_disbursement_links(data):
 			"Hospital With Organization",
 			data["hospital_name"],
 			{"organization": data.get("organization")} if data.get("organization") else None,
+			source_org=source_org,
 		)
 
 
@@ -216,16 +307,16 @@ def receive_record(doctype, source_name, data, files=None, source_prid=None):
 	files = frappe.parse_json(files) if isinstance(files, str) else (files or {})
 
 	if doctype == "Patient Registration":
-		_resolve_registration_links(data)
+		_resolve_registration_links(data, source_org)
 
 	if doctype == "Network Hospital Budget":
-		_resolve_budget_links(data)
+		_resolve_budget_links(data, source_org)
 
 	if doctype == "Budget Disbursement":
-		_resolve_disbursement_links(data)
+		_resolve_disbursement_links(data, source_org)
 
 	if doctype == "Patient Claim Form":
-		_resolve_claim_links(data)
+		_resolve_claim_links(data, source_org)
 		if source_prid:
 			central_prid = frappe.db.get_value(
 				"Patient Registration", {"source_org": source_org, "source_name": source_prid}
@@ -247,13 +338,68 @@ def receive_record(doctype, source_name, data, files=None, source_prid=None):
 		# easily land on the exact same "PID-0001". Requiring Organization
 		# to match too means a real collision would need the same ID AND
 		# the same organization, which validate_duplicate_patient_id()
-		# already guards against on each org's own site. Patient Claim
-		# Form has no equivalent — one patient can have several genuinely
-		# separate claims, so an ID match alone can't tell "the same claim
-		# synced twice" apart from "a new visit" — it always inserts fresh.
+		# already guards against on each org's own site.
 		natural_key_filters = {
 			"patient_id": data["patient_id"],
 			"organization": data["organization"],
+			"source_org": ["is", "not set"],
+		}
+	elif (
+		doctype == "Patient Claim Form"
+		and data.get("patient_id")
+		and data.get("organization")
+		and data.get("invoice_number")
+	):
+		# Patient ID alone can't tell "the same claim synced twice" apart
+		# from "a new visit" — one patient can have several genuinely
+		# separate claims (e.g. a hand-imported baseline claim sitting on
+		# central with no source_org, which this organization's own copy
+		# of that same claim would otherwise duplicate once sync starts).
+		# Invoice Number identifies one specific billing event, so
+		# Organization + Patient ID + Invoice Number together pin down
+		# one real claim, not just one patient.
+		natural_key_filters = {
+			"patient_id": data["patient_id"],
+			"organization": data["organization"],
+			"invoice_number": data["invoice_number"],
+			"source_org": ["is", "not set"],
+		}
+	elif (
+		doctype == "Network Hospital Budget"
+		and data.get("organization_name")
+		and data.get("hospital_name")
+		and data.get("financial_year")
+	):
+		# A hospital can get more than one grant/top-up within the same
+		# financial year, so Hospital + Financial Year alone isn't enough
+		# to pin down one specific budget — Grant ID distinguishes those
+		# (blank on both sides is still a valid, equal match for a budget
+		# that was never given one).
+		natural_key_filters = {
+			"organization_name": data["organization_name"],
+			"hospital_name": data["hospital_name"],
+			"financial_year": data["financial_year"],
+			"grant_id": data.get("grant_id") or "",
+			"source_org": ["is", "not set"],
+		}
+	elif (
+		doctype == "Budget Disbursement"
+		and data.get("organization")
+		and data.get("hospital_name")
+		and data.get("date")
+	):
+		# Weaker than the other natural keys — nothing on this doctype
+		# (no voucher/installment number, no link back to its budget)
+		# uniquely identifies one disbursement. Organization + Hospital +
+		# Date + Amount is the best available match; two genuinely
+		# different disbursements to the same hospital on the same day
+		# for the same amount would incorrectly collide, but that's a far
+		# narrower risk than never matching at all and always duplicating.
+		natural_key_filters = {
+			"organization": data["organization"],
+			"hospital_name": data["hospital_name"],
+			"date": data["date"],
+			"disbursed_amount": data.get("disbursed_amount"),
 			"source_org": ["is", "not set"],
 		}
 

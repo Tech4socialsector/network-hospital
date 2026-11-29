@@ -438,7 +438,10 @@ def _should_run_now(settings):
 		today = now_datetime().date()
 		target = datetime.combine(today, get_time(settings.sync_time or "02:00:00"))
 		now = datetime.combine(today, now_datetime().time())
-		return target <= now < target + timedelta(minutes=15)
+		# Not an upper-bounded window — see org_sync_settings.py's copy of
+		# this same rule for why: a late-firing tick must still catch on
+		# the same day instead of silently skipping it entirely.
+		return now >= target
 
 	interval_minutes = max(15, cint(settings.poll_interval_minutes) or 60)
 	if not settings.last_run_at:
