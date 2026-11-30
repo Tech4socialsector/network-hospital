@@ -74,7 +74,41 @@ MAX_STATUS_DETAIL_ROWS = 300
 
 
 class OrgSyncSettings(Document):
-	pass
+	def on_update(self):
+		# central_url/api_key identify WHICH central this site talks to —
+		# api_secret alone changing is just a credential rotation for the
+		# SAME central, not a new destination, so that alone doesn't
+		# trigger this.
+		if self.has_value_changed("central_url") or self.has_value_changed("api_key"):
+			_reset_sync_status_for_new_destination()
+
+
+def _reset_sync_status_for_new_destination():
+	"""pushed_to_central only ever means "sent somewhere", never "sent to
+	the central this site is pointed at right now" — switching Central
+	Site URL/API Key (e.g. from a UAT central to the real live one) would
+	otherwise leave every already-"sent" record silently never reaching
+	the new destination at all, since the next run only looks for
+	not-yet-pushed records. Flags the whole backlog, across every synced
+	doctype and already-sent deletions, to go out again on the next run."""
+	total = 0
+	for doctype in STATUS_DOCTYPES:
+		names = frappe.get_all(doctype, filters={"pushed_to_central": 1}, pluck="name")
+		if names:
+			frappe.db.set_value(doctype, {"name": ["in", names]}, "pushed_to_central", 0)
+			total += len(names)
+
+	deletion_names = frappe.get_all("Org Sync Deletion", filters={"sent_to_central": 1}, pluck="name")
+	if deletion_names:
+		frappe.db.set_value("Org Sync Deletion", {"name": ["in", deletion_names]}, "sent_to_central", 0)
+
+	frappe.db.commit()
+	frappe.msgprint(
+		f"Central Site URL/API Key changed — {total} already-synced record(s) (plus any pending "
+		"deletions) have been flagged to resend to the new destination on the next sync run.",
+		title="Sync destination changed",
+		indicator="blue",
+	)
 
 
 def _should_run_now(settings):
