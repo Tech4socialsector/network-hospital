@@ -57,6 +57,13 @@ function svg_icon(pathData, color, size) {
 	return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="${size}" height="${size}">${pathData}</svg>`;
 }
 
+// Opens the real record's form in a new tab — never an inline dialog, so
+// this matches how every other drill-down in this app behaves.
+function record_link(doctype, name) {
+	const route = frappe.utils.get_form_link(doctype, name);
+	return `<a href="${route}" target="_blank" rel="noopener">${frappe.utils.escape_html(name)}</a>`;
+}
+
 function status_badge(status) {
 	const cls = status === 'Sent' ? 'nwp-badge-success' : status === 'Failed' ? 'nwp-badge-danger' : 'nwp-badge-warning';
 	return `<span class="nwp-badge ${cls}">${frappe.utils.escape_html(status)}</span>`;
@@ -381,11 +388,6 @@ class CentralSyncStatus {
 			<div class="nwp-records-pager"></div>
 		`);
 
-		const open_link = (doctype, name) => {
-			const route = frappe.utils.get_form_link(doctype, name);
-			return `<a href="${route}" target="_blank" rel="noopener">${frappe.utils.escape_html(name)}</a>`;
-		};
-
 		let columns, data;
 		if (kind === 'org') {
 			const status_cell = (v, row, col, d) => {
@@ -393,7 +395,7 @@ class CentralSyncStatus {
 				return `<button class="nwp-record-status-btn" data-reason="${frappe.utils.escape_html(d.Why || 'No reason given')}">${status_badge(v)}</button>`;
 			};
 			columns = [
-				{ name: 'Record', width: 150, format: (v, row, col, d) => open_link(d._doctype, v) },
+				{ name: 'Record', width: 150, format: (v, row, col, d) => record_link(d._doctype, v) },
 				{ name: 'Type', width: 100 },
 				{ name: 'Status', width: 100, align: 'center', format: status_cell },
 				{ name: 'Why', width: 260 },
@@ -409,7 +411,7 @@ class CentralSyncStatus {
 			}));
 		} else {
 			columns = [
-				{ name: 'Record', width: 150, format: (v, row, col, d) => open_link(d._doctype, v) },
+				{ name: 'Record', width: 150, format: (v, row, col, d) => record_link(d._doctype, v) },
 				{ name: 'Organization', width: 200 },
 				{ name: 'Hospital', width: 200 },
 				{ name: 'Received At', width: 130 },
@@ -504,7 +506,17 @@ class CentralSyncStatus {
 			method: 'nwp.nwp.page.central_sync_status.central_sync_status.get_pending_failed_detail',
 			args: { reference_doctype, status },
 			freeze: true,
-			callback: (r) => this.open_popup(`${label} — ${status}`, r.message || []),
+			callback: (r) => {
+				const columns = [
+					{ label: 'Record', render: (row) => record_link(reference_doctype, row.record) },
+					{ label: 'Status', render: (row) => status_badge(row.status) },
+					{
+						label: 'Reason',
+						render: (row) => `<span style="color:#8b8aa0;">${frappe.utils.escape_html(row.reason || '')}</span>`,
+					},
+				];
+				this.open_popup(`${label} — ${status}`, r.message || [], columns);
+			},
 		});
 	}
 
@@ -521,6 +533,11 @@ class CentralSyncStatus {
 	}
 
 	open_org_status_popup(organization, reference_doctype, label, status) {
+		// Not linked to a record like the other popups — "record" here is
+		// the ORGANIZATION'S OWN name for it (self-reported, via Org Sync
+		// Status Detail); it's Pending/Failed, meaning it hasn't actually
+		// reached central yet, so no document with that name exists here
+		// to open.
 		frappe.call({
 			method: 'nwp.nwp.page.central_sync_status.central_sync_status.get_org_status_detail',
 			args: { organization, reference_doctype, status },
@@ -935,15 +952,25 @@ class CentralSyncStatus {
 
 		const query = (this.org_status_search || '').trim().toLowerCase();
 		const matching = query ? allRows.filter((r) => (r.organization || '').toLowerCase().includes(query)) : allRows;
-		const needsAttention = matching.filter((r) => r.pending || r.failed || r.deleted);
-		const fullySynced = matching.filter((r) => !r.pending && !r.failed && !r.deleted);
+
+		// Group first, THEN decide which section an organization belongs
+		// to — so one organization's rows (Registration, Claim Form,
+		// Budget, Disbursement) always stay together as a single group.
+		// An org with even one pending/failed/deleted row shows ALL of
+		// its rows under Needs Attention (the already-fine ones just show
+		// 0s), rather than splitting it with some types hidden away in
+		// the fully-synced section below.
+		const needsAttentionRowCount = matching.filter((r) => r.pending || r.failed || r.deleted).length;
+		const allGroups = this._group_by_organization(matching);
+		const needsAttentionGroups = allGroups.filter((g) => g.rows.some((r) => r.pending || r.failed || r.deleted));
+		const fullySyncedGroups = allGroups.filter((g) => !g.rows.some((r) => r.pending || r.failed || r.deleted));
 
 		let html = `
 			<div class="nwp-org-status-section-label">
-				Needs Attention <span class="nwp-chip nwp-chip-danger">${needsAttention.length} row${needsAttention.length === 1 ? '' : 's'}</span>
+				Needs Attention <span class="nwp-chip nwp-chip-danger">${needsAttentionRowCount} row${needsAttentionRowCount === 1 ? '' : 's'}</span>
 			</div>`;
 
-		html += needsAttention.length
+		html += needsAttentionGroups.length
 			? `<table class="nwp-status-table">
 					<thead>
 						<tr>
@@ -956,7 +983,7 @@ class CentralSyncStatus {
 							<th class="nwp-col-num" style="text-align:right;">Deleted</th>
 						</tr>
 					</thead>
-					<tbody>${this._group_by_organization(needsAttention)
+					<tbody>${needsAttentionGroups
 						.map(
 							(group) =>
 								this._org_group_header_html(group, 7) +
@@ -968,11 +995,11 @@ class CentralSyncStatus {
 				</table>`
 			: `<div class="text-muted" style="font-size:12.5px;padding:0 0 14px;">Nothing needs attention${query ? ' matching your search' : ''}.</div>`;
 
-		if (fullySynced.length) {
+		if (fullySyncedGroups.length) {
 			const expanded = !!this.org_status_show_synced;
 			const toggleLabel = expanded
 				? 'Hide fully synced organizations'
-				: `Show all ${fullySynced.length} fully synced organization${fullySynced.length === 1 ? '' : 's'}`;
+				: `Show all ${fullySyncedGroups.length} fully synced organization${fullySyncedGroups.length === 1 ? '' : 's'}`;
 			html += `
 				<button class="nwp-org-sync-toggle">
 					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transform:rotate(${expanded ? '180deg' : '0deg'});transition:transform .15s ease;"><path d="m6 9 6 6 6-6"/></svg>
@@ -988,24 +1015,43 @@ class CentralSyncStatus {
 								<th class="nwp-col-num" style="text-align:right;">Shared</th>
 							</tr>
 						</thead>
-						<tbody>${this._group_by_organization(fullySynced)
+						<tbody>${fullySyncedGroups
 							.map((group) => {
 								if (!this.org_status_expanded.has(group.organization)) {
 									return this._org_group_header_html(group, 3);
 								}
-								return (
-									this._org_group_header_html(group, 3) +
-									group.rows
-										.map(
-											(row) => `
-									<tr>
-										<td class="nwp-col-type">${type_pill(row.type)}</td>
-										<td class="nwp-col-num" style="text-align:right;"><button class="nwp-chip nwp-chip-total nwp-chip-btn" data-org="${frappe.utils.escape_html(row.organization)}" data-doctype="${row.reference_doctype}" data-label="${row.type}" data-records="1" data-total="${row.total}">${row.total}</button></td>
-										<td class="nwp-col-num" style="text-align:right;"><button class="nwp-chip nwp-chip-success nwp-chip-btn" data-org="${frappe.utils.escape_html(row.organization)}" data-doctype="${row.reference_doctype}" data-label="${row.type}" data-records="1">${row.sent}</button></td>
-									</tr>`
-										)
-										.join('')
-								);
+
+								const synced_row_html = (row) => `
+								<tr>
+									<td class="nwp-col-type">${type_pill(row.type)}</td>
+									<td class="nwp-col-num" style="text-align:right;"><button class="nwp-chip nwp-chip-total nwp-chip-btn" data-org="${frappe.utils.escape_html(row.organization)}" data-doctype="${row.reference_doctype}" data-label="${row.type}" data-records="1" data-total="${row.total}">${row.total}</button></td>
+									<td class="nwp-col-num" style="text-align:right;"><button class="nwp-chip nwp-chip-success nwp-chip-btn" data-org="${frappe.utils.escape_html(row.organization)}" data-doctype="${row.reference_doctype}" data-label="${row.type}" data-records="1">${row.sent}</button></td>
+								</tr>`;
+
+								// Budget and Disbursement are always this low-volume (usually just
+								// 1 record each) and belong to the same org's financial cycle — one
+								// combined row for the pair reads clearer than two near-identical
+								// rows each saying "1".
+								const budgetRow = group.rows.find((r) => r.type === 'Budget');
+								const disbursementRow = group.rows.find((r) => r.type === 'Disbursement');
+								const otherRows = group.rows.filter((r) => r.type !== 'Budget' && r.type !== 'Disbursement');
+
+								const combo_chip = (row, cls, value, withTotal) =>
+									`<button class="nwp-chip ${cls} nwp-chip-btn" data-org="${frappe.utils.escape_html(row.organization)}" data-doctype="${row.reference_doctype}" data-label="${row.type}" data-records="1"${withTotal ? ` data-total="${row.total}"` : ''}>${value}</button>`;
+
+								let rowsHtml = otherRows.map(synced_row_html).join('');
+								if (budgetRow && disbursementRow) {
+									rowsHtml += `
+								<tr>
+									<td class="nwp-col-type">${type_pill('Budget')}<span style="margin:0 2px;color:#c7c5d9;">+</span>${type_pill('Disbursement')}</td>
+									<td class="nwp-col-num" style="text-align:right;">${combo_chip(budgetRow, 'nwp-chip-total', budgetRow.total, true)} <span style="color:#c7c5d9;">/</span> ${combo_chip(disbursementRow, 'nwp-chip-total', disbursementRow.total, true)}</td>
+									<td class="nwp-col-num" style="text-align:right;">${combo_chip(budgetRow, 'nwp-chip-success', budgetRow.sent, false)} <span style="color:#c7c5d9;">/</span> ${combo_chip(disbursementRow, 'nwp-chip-success', disbursementRow.sent, false)}</td>
+								</tr>`;
+								} else {
+									rowsHtml += [budgetRow, disbursementRow].filter(Boolean).map(synced_row_html).join('');
+								}
+
+								return this._org_group_header_html(group, 3) + rowsHtml;
 							})
 							.join('')}</tbody>
 					</table>`;
