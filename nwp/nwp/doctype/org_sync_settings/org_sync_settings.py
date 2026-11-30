@@ -4,7 +4,7 @@ from datetime import datetime
 import frappe
 import requests
 from frappe.model.document import Document
-from frappe.utils import cint, get_time, now_datetime, time_diff_in_seconds
+from frappe.utils import cint, get_datetime, get_time, now_datetime, time_diff_in_seconds
 
 # The central site's own receiving endpoint. Called by its full dotted
 # path (not a bare short name) — a bare name only resolves for a Server
@@ -78,8 +78,16 @@ def _should_run_now(settings):
 	also updates on a manual "Run Now" click, which would otherwise make
 	the scheduler think today's (or this interval's) automatic run had
 	already happened and skip it entirely."""
+	# A Single doctype's values come back from the database as plain
+	# strings, not real datetime objects (unlike a normal doctype, whose
+	# DB columns carry their own type) — calling .date() straight on
+	# settings.last_scheduled_run_at crashed with AttributeError on every
+	# single tick, which is what was actually causing the daily sync to
+	# silently never run at all. get_datetime() coerces either shape.
+	last_scheduled_run_at = get_datetime(settings.last_scheduled_run_at) if settings.last_scheduled_run_at else None
+
 	if settings.sync_frequency == "Daily At A Specific Time":
-		if settings.last_scheduled_run_at and settings.last_scheduled_run_at.date() == now_datetime().date():
+		if last_scheduled_run_at and last_scheduled_run_at.date() == now_datetime().date():
 			return False
 		today = now_datetime().date()
 		target = datetime.combine(today, get_time(settings.sync_time or "05:00:00"))
@@ -94,9 +102,9 @@ def _should_run_now(settings):
 		return now >= target
 
 	interval_minutes = max(15, cint(settings.poll_interval_minutes) or 60)
-	if not settings.last_scheduled_run_at:
+	if not last_scheduled_run_at:
 		return True
-	return time_diff_in_seconds(now_datetime(), settings.last_scheduled_run_at) >= interval_minutes * 60
+	return time_diff_in_seconds(now_datetime(), last_scheduled_run_at) >= interval_minutes * 60
 
 
 def _excluded_field_names(rows):
