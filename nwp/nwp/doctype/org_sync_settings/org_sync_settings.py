@@ -39,9 +39,18 @@ CLAIM_FIELDS = [
 	"patient_contribution_yes", "apf_contribution",
 	"other_donor_contribution", "other_donor_name",
 	"invoice_date", "invoice_number", "approval_status",
+	"package_and_service", "service_and_rate",
 ]
 
 CLAIM_FILE_FIELDS = ["upload_prescription", "upload_final_bill"]
+
+# A child table row's own name/parent/idx/etc are this site's own
+# bookkeeping — meaningless on the other site, which creates its own child
+# rows with its own names when the parent is inserted/updated there.
+CHILD_ROW_META_FIELDS = {
+	"name", "parent", "parentfield", "parenttype", "idx",
+	"owner", "creation", "modified", "modified_by", "docstatus",
+}
 
 # Budgets and disbursements have no approval workflow of their own (unlike
 # claims) — every not-yet-pushed row is eligible to push, every run.
@@ -295,7 +304,14 @@ def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
 		# Must happen before any network call — a bad file blocks the
 		# WHOLE push, not just its own field (see _validate_files).
 		_validate_files(doc, file_fields)
-	payload = {f: doc.get(f) for f in fields}
+	payload = {}
+	for f in fields:
+		value = doc.get(f)
+		if isinstance(value, list):
+			# A child table field (e.g. the claim's own Service List and
+			# Percentage rows) — only the real data fields travel across.
+			value = [{k: v for k, v in row.as_dict().items() if k not in CHILD_ROW_META_FIELDS} for row in value]
+		payload[f] = value
 
 	body = {"doctype": doctype, "source_name": name, "data": payload}
 	if source_prid:

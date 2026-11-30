@@ -208,6 +208,12 @@ def _resolve_claim_links(data, source_org=None):
 		data["other_donor_name"] = _get_or_create_link(
 			"Other Donor Name", data["other_donor_name"], source_org=source_org
 		)
+	for row in data.get("service_and_rate") or []:
+		# Each row's own "service" is itself a Link (to Service List and
+		# Rates) — same as every other link on this claim, can be brand new
+		# to central the first time this organization's data arrives.
+		if row.get("service"):
+			row["service"] = _get_or_create_link("Service List and Rates", row["service"], source_org=source_org)
 
 
 def _resolve_budget_links(data, source_org=None):
@@ -286,7 +292,19 @@ def _upsert(doctype, source_org, source_name, data, natural_key_filters=None):
 
 	if existing:
 		data = dict(data, source_org=source_org, source_name=source_name)
-		frappe.db.set_value(doctype, existing, data)
+		# A child table field (e.g. Patient Claim Form's own Service List
+		# and Percentage rows) arrives as a plain list — frappe.db.set_value
+		# can only write scalar columns on the parent row itself, so a list
+		# value there is silently wrong, not just slow. Routed through a
+		# real Document instead, same as a brand new record already is.
+		table_fields = {k: v for k, v in data.items() if isinstance(v, list)}
+		scalar_fields = {k: v for k, v in data.items() if k not in table_fields}
+		frappe.db.set_value(doctype, existing, scalar_fields)
+		if table_fields:
+			doc = frappe.get_doc(doctype, existing)
+			for fieldname, rows in table_fields.items():
+				doc.set(fieldname, rows)
+			doc.save(ignore_permissions=True)
 		return existing
 
 	doc = frappe.new_doc(doctype)
