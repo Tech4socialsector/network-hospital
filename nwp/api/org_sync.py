@@ -26,6 +26,7 @@ def _source_org():
 
 
 def _normalize_master_name(value):
+	# Loose comparison form (lowercase, punctuation/spacing collapsed) used to catch near-duplicate names.
 	value = value.lower().strip()
 	value = re.sub(r"[^a-z0-9]+", " ", value)
 	return re.sub(r"\s+", " ", value).strip()
@@ -259,6 +260,7 @@ def _resolve_disbursement_links(data, source_org=None):
 
 
 def _attach_file(doctype, docname, fieldname, file_payload):
+	# Saves a claim's uploaded file (sent across as base64) as a real File record on central.
 	if not file_payload:
 		return None
 	content = base64.b64decode(file_payload["content_base64"])
@@ -278,6 +280,7 @@ def _attach_file(doctype, docname, fieldname, file_payload):
 
 
 def _upsert(doctype, source_org, source_name, data, natural_key_filters=None):
+	# Updates the matching record if one already exists (by source, or by natural key for a hand-imported one); otherwise creates it new.
 	existing = frappe.db.get_value(doctype, {"source_org": source_org, "source_name": source_name})
 
 	if not existing and natural_key_filters:
@@ -317,6 +320,7 @@ def _upsert(doctype, source_org, source_name, data, natural_key_filters=None):
 
 @frappe.whitelist(methods=["POST"])
 def receive_record(doctype, source_name, data, files=None, source_prid=None):
+	# The main endpoint every organization's scheduled push calls — resolves links, finds/creates the record, attaches its files.
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
 

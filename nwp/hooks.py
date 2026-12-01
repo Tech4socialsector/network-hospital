@@ -75,13 +75,17 @@ app_include_js = "/assets/nwp/js/workspace_nav_fix.js"
 # jinja = {
 # 	"methods": "nwp.utils.jinja_methods",
 # 	"filters": "nwp.utils.jinja_filters"
-# }
+# }					
 
 # Installation
 # ------------
 
 # before_install = "nwp.install.before_install"
 after_install = "nwp.install.after_install"
+
+# Recreates the Org Sync scheduled job from Org Sync Settings after every
+# migrate (deploy), in case it was removed.
+after_migrate = "nwp.nwp.doctype.org_sync_settings.org_sync_settings.sync_scheduled_job"
 
 # Uninstallation
 # ------------
@@ -150,15 +154,25 @@ doc_events = {
 # ---------------
 
 scheduler_events = {
+	# The Org Sync push itself is not listed here — it runs as its own
+	# scheduled job at the exact time set in Org Sync Settings. This only
+	# checks that job still exists (and matches the settings) every hour.
+	"hourly": [
+		"nwp.nwp.doctype.org_sync_settings.org_sync_settings.sync_scheduled_job",
+	],
 	"cron": {
-		# Runs every 15 minutes; both of these check their own "Enable"
-		# switch and no-op if it's off, so safe to leave registered even
-		# on an install (central, or an org not using one of them) that
-		# doesn't need it.
+		# Runs every 15 minutes; checks its own "Enable" switch and no-ops
+		# if it's off, so safe to leave registered even on an install that
+		# doesn't use HMIS sync.
 		"*/15 * * * *": [
 			"nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.scheduled_sync",
-			"nwp.nwp.doctype.org_sync_settings.org_sync_settings.scheduled_push",
-		]
+		],
+		# Claim quality/fraud checks only make sense once every organization's
+		# claims have landed in one place — central-only, a no-op anywhere
+		# else (see _is_central_site in claim_quality_flag.py).
+		"0 3 * * *": [
+			"nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.scheduled_recompute",
+		],
 	}
 }
 

@@ -1,0 +1,130 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-01 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "check_type",
+  "organization",
+  "hospital",
+  "column_break_cqf",
+  "patient_id",
+  "invoice_number",
+  "detail",
+  "claims_involved",
+  "flagged_at",
+  "status",
+  "resolution_note",
+  "match_key"
+ ],
+ "fields": [
+  {
+   "description": "Which data quality / fraud check this flag came from.",
+   "fieldname": "check_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Check Type",
+   "options": "Too Many Subsidies\nDuplicate Invoice Number\nSame Patient Same Visit\nApproved Missing Document",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "organization",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Organization",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hospital",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Hospital",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_cqf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Only set for checks scoped to one patient (Too Many Subsidies, Same Patient Same Visit).",
+   "fieldname": "patient_id",
+   "fieldtype": "Data",
+   "label": "Patient ID",
+   "read_only": 1
+  },
+  {
+   "description": "Only set for the Duplicate Invoice Number check.",
+   "fieldname": "invoice_number",
+   "fieldtype": "Data",
+   "label": "Invoice Number",
+   "read_only": 1
+  },
+  {
+   "description": "Short human-readable summary of why this was flagged.",
+   "fieldname": "detail",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Detail",
+   "read_only": 1
+  },
+  {
+   "description": "Comma-separated claim names this flag is about.",
+   "fieldname": "claims_involved",
+   "fieldtype": "Small Text",
+   "label": "Claims Involved",
+   "read_only": 1
+  },
+  {
+   "fieldname": "flagged_at",
+   "fieldtype": "Datetime",
+   "label": "Flagged At",
+   "read_only": 1
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Open\nResolved\nIgnored"
+  },
+  {
+   "description": "Optional note on what was done about this.",
+   "fieldname": "resolution_note",
+   "fieldtype": "Small Text",
+   "label": "Resolution Note"
+  },
+  {
+   "description": "Internal — identifies the same underlying issue across recompute runs, so a reviewed flag isn't re-created as a new Open one.",
+   "fieldname": "match_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Match Key",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "NWP",
+ "name": "Claim Quality Flag",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -1,10 +1,9 @@
 import time
-from datetime import datetime
 
 import frappe
 import requests
 from frappe.model.document import Document
-from frappe.utils import cint, get_datetime, get_time, now_datetime, time_diff_in_seconds
+from frappe.utils import cint, get_time, now_datetime
 
 # The central site's own receiving endpoint. Called by its full dotted
 # path (not a bare short name) — a bare name only resolves for a Server
@@ -72,8 +71,32 @@ STATUS_DOCTYPES = ["Patient Registration", "Patient Claim Form", "Network Hospit
 # report) already carry the true totals regardless of this cap.
 MAX_STATUS_DETAIL_ROWS = 300
 
+# The automatic push runs as its own Scheduled Job Type, created from Org
+# Sync Settings (see sync_scheduled_job) — not from hooks.py, since its
+# timing is whatever each organization picks, not one fixed schedule.
+SCHEDULED_JOB_METHOD = "nwp.nwp.doctype.org_sync_settings.org_sync_settings.run_scheduled_push"
+# One RQ job id shared by the scheduled push and Run Now, so a second push
+# is never started while one is still queued or running.
+PUSH_JOB_ID = "nwp_org_sync_push"
+DAILY_FREQUENCY = "Daily At A Specific Time"
+# A cron schedule only repeats evenly within an hour or a day, so "every N
+# minutes" is limited to the values that divide one of those exactly.
+ALLOWED_INTERVAL_MINUTES = (15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440)
+
 
 class OrgSyncSettings(Document):
+	def validate(self):
+		if (
+			self.enable_sync
+			and self.sync_frequency != DAILY_FREQUENCY
+			and cint(self.poll_interval_minutes) not in ALLOWED_INTERVAL_MINUTES
+		):
+			frappe.throw(
+				frappe._(
+					"Poll Interval must be one of: {0} minutes, so the sync can repeat at exactly that interval."
+				).format(", ".join(str(m) for m in ALLOWED_INTERVAL_MINUTES))
+			)
+
 	def on_update(self):
 		# central_url/api_key identify WHICH central this site talks to —
 		# api_secret alone changing is just a credential rotation for the
@@ -81,6 +104,7 @@ class OrgSyncSettings(Document):
 		# trigger this.
 		if self.has_value_changed("central_url") or self.has_value_changed("api_key"):
 			_reset_sync_status_for_new_destination()
+		sync_scheduled_job()
 
 
 def _reset_sync_status_for_new_destination():
@@ -111,43 +135,94 @@ def _reset_sync_status_for_new_destination():
 	)
 
 
-def _should_run_now(settings):
-	"""Same tick-and-window scheduling rule as HMIS Sync Settings — kept
-	as its own small copy here since Org Sync Settings is a Single
-	doctype (one org talks to one central site) and doesn't share the
-	HMIS doctype's per-hospital record shape.
+def _supported_interval(minutes):
+	"""The largest allowed interval not above the one set (never below the
+	smallest) — so an older saved value like 45 still gets a real schedule
+	(30) instead of no schedule at all."""
+	minutes = cint(minutes) or 60
+	return max((m for m in ALLOWED_INTERVAL_MINUTES if m <= minutes), default=ALLOWED_INTERVAL_MINUTES[0])
 
-	Gated on last_scheduled_run_at, never on last_run_at — the latter
-	also updates on a manual "Run Now" click, which would otherwise make
-	the scheduler think today's (or this interval's) automatic run had
-	already happened and skip it entirely."""
-	# A Single doctype's values come back from the database as plain
-	# strings, not real datetime objects (unlike a normal doctype, whose
-	# DB columns carry their own type) — calling .date() straight on
-	# settings.last_scheduled_run_at crashed with AttributeError on every
-	# single tick, which is what was actually causing the daily sync to
-	# silently never run at all. get_datetime() coerces either shape.
-	last_scheduled_run_at = get_datetime(settings.last_scheduled_run_at) if settings.last_scheduled_run_at else None
 
-	if settings.sync_frequency == "Daily At A Specific Time":
-		if last_scheduled_run_at and last_scheduled_run_at.date() == now_datetime().date():
-			return False
-		today = now_datetime().date()
-		target = datetime.combine(today, get_time(settings.sync_time or "05:00:00"))
-		now = datetime.combine(today, now_datetime().time())
-		# Not an upper-bounded window — the */15 cron tick that lines up
-		# with the target time is the usual trigger, but if that one tick
-		# is ever late (worker backlog, a deploy in progress, anything),
-		# this must still catch on the next tick the same day rather than
-		# silently giving up on the whole day with nothing logged. The
-		# once-per-day guard above (last_scheduled_run_at) is what stops
-		# this from firing repeatedly once it's run.
-		return now >= target
+def _sync_cron(settings):
+	if settings.sync_frequency == DAILY_FREQUENCY:
+		sync_time = get_time(settings.sync_time or "05:00:00")
+		return f"{sync_time.minute} {sync_time.hour} * * *"
 
-	interval_minutes = max(15, cint(settings.poll_interval_minutes) or 60)
-	if not last_scheduled_run_at:
-		return True
-	return time_diff_in_seconds(now_datetime(), last_scheduled_run_at) >= interval_minutes * 60
+	minutes = _supported_interval(settings.poll_interval_minutes)
+	if minutes < 60:
+		return f"*/{minutes} * * * *"
+	if minutes == 60:
+		return "0 * * * *"
+	if minutes == 1440:
+		return "0 0 * * *"
+	return f"0 */{minutes // 60} * * *"
+
+
+def _get_or_create_scheduler_event():
+	"""bench migrate deletes every Scheduled Job Type that isn't listed in
+	hooks.py — unless it's linked to a Scheduler Event (Frappe's own
+	clear_events), so this link is what keeps the job alive across deploys."""
+	name = frappe.db.get_value("Scheduler Event", {"method": SCHEDULED_JOB_METHOD})
+	if name:
+		return name
+	event = frappe.get_doc(
+		{
+			"doctype": "Scheduler Event",
+			"scheduled_against": "Org Sync Settings",
+			"method": SCHEDULED_JOB_METHOD,
+		}
+	).insert(ignore_permissions=True)
+	return event.name
+
+
+def sync_scheduled_job():
+	"""Creates, updates or removes the one Scheduled Job Type that runs the
+	push at exactly the time chosen in Org Sync Settings. Safe to call any
+	number of times — writes nothing when the job already matches. Runs on
+	every settings save, after every migrate, and hourly as a self-check, so
+	the job is put back even if something removed it."""
+	settings = frappe.get_single("Org Sync Settings")
+	job_name = frappe.db.get_value("Scheduled Job Type", {"method": SCHEDULED_JOB_METHOD})
+
+	if not settings.enable_sync:
+		if job_name:
+			frappe.delete_doc("Scheduled Job Type", job_name, ignore_permissions=True)
+		return
+
+	cron = _sync_cron(settings)
+	event = _get_or_create_scheduler_event()
+
+	if job_name:
+		job = frappe.get_doc("Scheduled Job Type", job_name)
+		if job.frequency == "Cron" and job.cron_format == cron and job.scheduler_event == event:
+			return
+		job.frequency = "Cron"
+		job.cron_format = cron
+		job.scheduler_event = event
+		job.save(ignore_permissions=True)
+		return
+
+	frappe.get_doc(
+		{
+			"doctype": "Scheduled Job Type",
+			"method": SCHEDULED_JOB_METHOD,
+			"frequency": "Cron",
+			"cron_format": cron,
+			"scheduler_event": event,
+			"create_log": 1,
+		}
+	).insert(ignore_permissions=True)
+
+
+def run_scheduled_push():
+	"""What the scheduled job calls. Hands the push to the long queue (up to
+	an hour): the scheduler itself runs jobs on the default queue, whose
+	5-minute limit a large backlog can exceed."""
+	if not frappe.db.get_single_value("Org Sync Settings", "enable_sync"):
+		return
+	frappe.enqueue(
+		scheduled_push, queue="long", timeout=3600, job_id=PUSH_JOB_ID, deduplicate=True, scheduled=True
+	)
 
 
 def _excluded_field_names(rows):
@@ -677,7 +752,7 @@ def push_approved_records(settings=None, notify_user=None):
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def run_now():
 	"""Queues the push instead of running it inline — with a large backlog,
 	each record needs a real network round-trip to central, so running
@@ -687,9 +762,17 @@ def run_now():
 	background removes that limit entirely; check Central Sync Status or
 	Org Sync Log shortly afterward for the result."""
 	frappe.only_for("System Manager")
-	frappe.enqueue(
-		scheduled_push, queue="long", timeout=3600, manual=True, notify_user=frappe.session.user
+	job = frappe.enqueue(
+		scheduled_push,
+		queue="long",
+		timeout=3600,
+		job_id=PUSH_JOB_ID,
+		deduplicate=True,
+		manual=True,
+		notify_user=frappe.session.user,
 	)
+	if not job:
+		return "A sync is already running — check Central Sync Status / Org Sync Log shortly for the result."
 	return "Sync queued — watch the progress bar, or check Central Sync Status / Org Sync Log shortly for the result."
 
 
@@ -826,11 +909,14 @@ def _maybe_send_failure_alert(settings, status):
 	)
 
 
-def scheduled_push(manual=False, notify_user=None):
+def scheduled_push(manual=False, notify_user=None, scheduled=False):
 	settings = frappe.get_single("Org Sync Settings")
 	if not settings.enable_sync:
 		return None
-	if not manual and not _should_run_now(settings):
+	if not manual and not scheduled:
+		# Only Run Now (manual) and run_scheduled_push (scheduled) start a
+		# push. A leftover call from the old every-15-minutes hooks.py job,
+		# firing during a deploy before migrate removes it, does nothing.
 		return None
 
 	try:
