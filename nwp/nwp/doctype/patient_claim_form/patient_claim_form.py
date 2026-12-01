@@ -33,6 +33,30 @@ class PatientClaimForm(Document):
 		self.sync_date_of_discharge()
 		self.sync_invoice_date()
 		self.clear_contribution_fields_for_other_side()
+		self.validate_invoice_number_unique()
+
+	def validate_invoice_number_unique(self):
+		# Blocks reusing the same invoice number at the same hospital on a different claim; "0"/blank means "not entered yet", not a real value.
+		invoice_number = (self.invoice_number or "").strip()
+		if not invoice_number or invoice_number == "0":
+			return
+		if not self.is_new() and not self.has_value_changed("invoice_number"):
+			return
+		if not self.organization_copy:
+			return
+		existing = frappe.db.get_value(
+			"Patient Claim Form",
+			{
+				"invoice_number": invoice_number,
+				"organization_copy": self.organization_copy,
+				"name": ["!=", self.name or ""],
+			},
+		)
+		if existing:
+			frappe.throw(
+				f"Invoice Number '{invoice_number}' is already used on claim {existing} at "
+				f"{self.organization_copy}. Each invoice should only be claimed once."
+			)
 
 	def validate_date_of_visit(self):
 		if self.date_of_visit and getdate(self.date_of_visit) > getdate(today()):
