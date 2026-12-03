@@ -42,7 +42,33 @@ const QUALITY_CHECKS = [
 ]
 
 // Flag statuses as stored -> as people read them.
-const FLAG_STATUS = { Open: 'Needs checking', Resolved: 'Checked – fixed', Ignored: 'Checked – not an issue' };
+const FLAG_STATUS = { Open: 'Needs checking', Resolved: 'Fixed', Ignored: 'Looks fine', 'Ask Hospital': 'Sent to hospital', 'Suspected Fraud': 'Suspected fraud' };
+
+// The three decisions a reviewer makes (stored as the flag's status).
+const DECISIONS = [
+	{ status: 'Ignored', label: 'Looks fine', tone: 'ok' },
+	{ status: 'Ask Hospital', label: 'Ask hospital to fix', tone: 'warn' },
+	{ status: 'Suspected Fraud', label: 'Suspected fraud', tone: 'danger' },
+];
+
+// Review levels, set by get_review from the NWP money on the claims.
+const LEVELS = [
+	{ key: 'High', hint: 'NWP paid money and more than one problem', tone: 'danger' },
+	{ key: 'Medium', hint: 'NWP paid money, one problem', tone: 'warn' },
+	{ key: 'Low', hint: 'NWP paid ₹0 — no money has gone out', tone: 'muted' },
+];
+
+function decision_tone(status) {
+	return { Ignored: 'ok', Resolved: 'ok', 'Ask Hospital': 'warn', 'Suspected Fraud': 'danger' }[status] || 'muted';
+}
+
+// "PCID-1, PCID-2" -> ['PCID-1', 'PCID-2']
+function claim_list(flag) {
+	return String(flag.claims_involved || '')
+		.split(',')
+		.map((c) => c.trim())
+		.filter(Boolean);
+}
 
 function cint_js(value) {
 	return parseInt(value, 10) || 0;
@@ -876,11 +902,13 @@ class CentralSyncStatus {
 		this.orgs = this.block('Partner organizations', '', this.$tab_sync);
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$tab_sync);
 
-		// --- Data quality tab: kept deliberately simple. One answer at the
-		// top (is anything suspicious?), four plain checks, one list.
-		this.qf = { check: '', status: 'Open', page: 0, hospital: '', open: '' };
-		this.quality = this.block('Is there any suspicious claim?', '', this.$tab_quality);
-		this.flags_block = this.block('Hospitals with suspicious claims', '', this.$tab_quality);
+		// --- Data quality tab: what needs attention now and this week's
+		// progress, then the problems by level (High / Medium / Low) with a
+		// one-at-a-time review, then the lists to send back to hospitals.
+		this.rv = { tab: 'open', level: '', hospital: '', page: 0, selected: new Set(), view: 'list', queue: [], pos: 0 };
+		this.$dq_top = $('<div class="css-rv-top"></div>').appendTo(this.$tab_quality);
+		this.rv_block = this.block('Problems to check', '', this.$tab_quality, ' ');
+		this.send_block = this.block('Send back to the hospital', '', this.$tab_quality, 'Problems you marked "Ask hospital to fix", one list per hospital.');
 		this.page.add_menu_item(__('Export Suspicious Claims (CSV)'), () => this.export_flags());
 		this.page.add_menu_item(__('Run Data Quality Checks Again'), () => this.rerun_checks());
 
@@ -940,25 +968,39 @@ class CentralSyncStatus {
 			.catch(() => this.show_error(this.orgs.$body, () => this.load_orgs()));
 	}
 
-	// Data quality flags (Claim Quality Flag): counts per organization and
-	// check, plus every flag for the in-page review table. System Managers only.
+	// Data quality review. get_review gives every flag (one "problem")
+	// with its claims, the NWP money on them and a level (High / Medium /
+	// Low); get_summary keeps feeding the organization popup's counts.
+	// System Managers only.
 	load_quality() {
 		const organization = this.organization_field.get_value() || undefined;
-		Promise.all([frappe.xcall(QUALITY_METHOD + 'get_summary', { organization }), frappe.xcall(QUALITY_METHOD + 'get_flags', { organization })])
-			.then(([summary, flags]) => {
+		Promise.all([frappe.xcall(QUALITY_METHOD + 'get_summary', { organization }), frappe.xcall(QUALITY_METHOD + 'get_review', { organization })])
+			.then(([summary, review]) => {
+				review = review || {};
 				this.quality_rows = summary || [];
-				this.flag_rows = flags || [];
+				this.flag_rows = review.items || [];
+				this.review_week = review.week || {};
+				this.review_paused = review.paused || [];
 				this.quality_denied = false;
-				this.render_quality();
-				this.render_flags();
+				this.rv.selected.clear();
+				this.render_review();
 				this.render_orgs();
 			})
 			.catch(() => {
 				this.quality_rows = [];
 				this.flag_rows = [];
 				this.quality_denied = true;
-				this.render_quality();
+				this.render_review();
 			});
+	}
+
+	// How many different claims a set of flags covers. One claim can fail
+	// several checks, and one flag can cover several claims (e.g. a "same
+	// visit" group), so counting flags would overstate it.
+	claim_count(flags) {
+		const claims = new Set();
+		flags.forEach((r) => (r.claims || claim_list(r)).forEach((c) => claims.add(c)));
+		return claims.size;
 	}
 
 	quality_open(organization, check_type) {
@@ -967,213 +1009,478 @@ class CentralSyncStatus {
 			.reduce((s, r) => s + cint_js(r.open_count), 0);
 	}
 
-	render_quality() {
+	// The rows the list shows now: one level of open problems (biggest NWP
+	// money first), or the ones already decided (latest first).
+	rv_items() {
+		const q = this.rv;
+		return (this.flag_rows || [])
+			.filter(
+				(r) =>
+					(q.tab === 'open' ? r.status === 'Open' && r.level === q.level : r.status !== 'Open') &&
+					(!q.hospital || (r.hospital || r.organization) === q.hospital)
+			)
+			.sort((a, b) =>
+				q.tab === 'open'
+					? b.nwp - a.nwp || String(a.hospital || '').localeCompare(String(b.hospital || ''))
+					: String(b.reviewed_on || '').localeCompare(String(a.reviewed_on || ''))
+			);
+	}
+
+	render_review() {
 		const $count = this.$tabs.find('.css-tab-count');
 		if (this.quality_denied) {
 			$count.text('');
-			this.flags_block.$block.hide();
-			this.empty(this.quality.$body, 'Only System Managers can see the data quality checks.');
+			this.rv_block.$block.hide();
+			this.send_block.$block.hide();
+			this.empty(this.$dq_top, 'Only System Managers can see the data quality checks.');
 			return;
 		}
-		const org = this.organization_field.get_value() || '';
-		const total = this.quality_open(org, '');
-		$count.text(fmt(total)).toggleClass('css-tab-count-zero', !total);
-		this.flags_block.$block.show();
-		const hospitals = new Set(
-			(this.flag_rows || []).filter((r) => r.status === 'Open' && (!org || r.organization === org)).map((r) => r.hospital || r.organization)
-		).size;
-		const answer = total
-			? `<div class="css-dq-answer css-dq-answer-warn">${icon('alert')}<div><strong>Yes — ${fmt(total)} claim${total === 1 ? '' : 's'} at ${fmt(hospitals)} hospital${hospitals === 1 ? '' : 's'} need${total === 1 ? 's' : ''} checking.</strong><span>Pick a hospital below to see its claims and mark what you found.</span></div></div>`
-			: `<div class="css-dq-answer css-dq-answer-ok">${icon('check')}<div><strong>No — nothing suspicious found${org ? ` at ${esc(org)}` : ''}.</strong><span>All claims passed the four checks below.</span></div></div>`;
-		this.quality.$body.html(`<div class="css-dq-wrap">
-			${answer}
-			<div class="css-dq-checks">${QUALITY_CHECKS.map((c) => {
-				const open = this.quality_open(org, c.key);
-				return `<button type="button" class="css-dq-check ${open ? 'has' : ''} ${this.qf.check === c.key ? 'active' : ''}" data-check="${esc(c.key)}" aria-pressed="${this.qf.check === c.key}">
-					<span class="css-dq-check-label">${esc(c.label)}</span>
-					<span class="css-dq-check-help">${esc(c.question)}</span>
-					<span class="css-dq-check-value">${open ? `${fmt(open)} to check` : '✓ None'}</span>
-				</button>`;
-			}).join('')}</div></div>`);
-		this.quality.$body.find('.css-dq-check').on('click', (e) => {
-			const check = $(e.currentTarget).data('check');
-			this.set_flag_filter({ check: this.qf.check === check ? '' : check });
+		this.rv_block.$block.show();
+		this.send_block.$block.show();
+		const open = (this.flag_rows || []).filter((r) => r.status === 'Open');
+		const claims = this.claim_count(open);
+		$count.text(fmt(claims)).toggleClass('css-tab-count-zero', !claims);
+		const by = (level) => open.filter((r) => r.level === level);
+		if (!LEVELS.some((l) => l.key === this.rv.level)) this.rv.level = (LEVELS.find((l) => by(l.key).length) || LEVELS[0]).key;
+		this.render_review_top(open, by);
+		if (this.rv.view === 'case') this.render_case();
+		else this.render_review_list(by);
+		this.render_send_back();
+	}
+
+	// Top: what needs attention now (with "Start checking"), this week's
+	// progress, and which hospitals have the documents check paused.
+	render_review_top(open, by) {
+		const high = by('High');
+		const medium = by('Medium');
+		const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
+		let tone = 'ok';
+		let title = 'Nothing urgent to check';
+		let sub = open.length ? `${plural(open.length, 'low-risk problem')} left — NWP paid nothing on them.` : 'Every problem found has been checked.';
+		let start = open.length ? 'Low' : '';
+		if (high.length) {
+			tone = 'danger';
+			title = `${plural(high.length, 'problem')} need${high.length === 1 ? 's' : ''} your attention`;
+			sub = `NWP paid money and more than one thing looks wrong · ${plural(this.claim_count(high), 'claim')}. Start here.`;
+			start = 'High';
+		} else if (medium.length) {
+			tone = 'warn';
+			title = `${plural(medium.length, 'problem')} to check`;
+			sub = `NWP paid money on these · ${plural(this.claim_count(medium), 'claim')}.`;
+			start = 'Medium';
+		}
+		const week = this.review_week || {};
+		const checked = Object.values(week).reduce((n, v) => n + v, 0);
+		const left = high.length + medium.length;
+		const pct = checked + left ? Math.round((checked * 100) / (checked + left)) : 100;
+		const parts = [
+			['Ignored', 'looked fine'],
+			['Ask Hospital', 'sent to hospital'],
+			['Suspected Fraud', 'suspected fraud'],
+			['Resolved', 'fixed'],
+		]
+			.filter(([k]) => week[k])
+			.map(([k, label]) => `${fmt(week[k])} ${label}`)
+			.join(' · ');
+		const paused = this.review_paused || [];
+		this.$dq_top.html(`
+			<div class="css-rv-hero">
+				<div class="css-rv-answer css-rv-tone-${tone}">
+					<div class="css-rv-answer-icon">${icon(tone === 'ok' ? 'check' : 'alert')}</div>
+					<div class="css-rv-answer-text">
+						<div class="css-rv-answer-title">${esc(title)}</div>
+						<div class="css-rv-answer-sub">${esc(sub)}</div>
+					</div>
+					${start ? `<button type="button" class="btn btn-primary btn-sm css-rv-start" data-level="${start}">Start checking →</button>` : ''}
+				</div>
+				<div class="css-rv-progress">
+					<div class="css-rv-progress-label">Checked this week</div>
+					<div class="css-rv-progress-num">${fmt(checked)} <span>of ${fmt(checked + left)}</span></div>
+					<div class="css-rv-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+					<div class="css-rv-progress-sub">${parts ? esc(parts) : 'Nothing checked yet this week'}</div>
+				</div>
+			</div>
+			${
+				paused.length
+					? `<div class="css-rv-note">${icon('clock')}<div><strong>"Approved without documents" is off for ${esc(paused.join(', '))}.</strong>
+						<span>${paused.length === 1 ? 'This hospital does' : 'These hospitals do'} not share prescription and bill files with central, so every claim would look like it has no documents. The check turns back on by itself once files are shared.</span></div></div>`
+					: ''
+			}`);
+		this.$dq_top.find('.css-rv-start').on('click', (e) => {
+			const level = $(e.currentTarget).data('level');
+			Object.assign(this.rv, { tab: 'open', level, hospital: '', page: 0 });
+			this.rv.selected.clear();
+			const queue = this.rv_items().map((r) => r.name);
+			this.open_case(queue, 0);
 		});
 	}
 
-	set_flag_filter(changes) {
-		if ('hospital' in changes && !('open' in changes)) changes = { ...changes, open: '' };
-		Object.assign(this.qf, changes, { page: 0 });
-		this.render_quality();
-		this.render_flags();
-	}
-
-	filtered_flags() {
-		const q = this.qf;
-		const org = this.organization_field.get_value() || '';
-		return (this.flag_rows || []).filter(
-			(r) =>
-				(!q.check || r.check_type === q.check) &&
-				(!q.status || r.status === q.status) &&
-				(!org || r.organization === org) &&
-				(!q.hospital || (r.hospital || r.organization) === q.hospital)
-		);
-	}
-
-	// One hospital's claims, grouped by problem: one heading per check
-	// (with its count); click a heading to open its claims. Only "Needs
-	// checking" by default.
-	render_flags() {
-		if (this.quality_denied || !this.flags_block) return;
-		if (!this.qf.hospital) return this.render_flag_hospitals();
+	render_review_list(by) {
 		const PAGE = 25;
-		const q = this.qf;
-		const rows = this.filtered_flags();
-		const check = QUALITY_CHECKS.find((c) => c.key === q.check);
-		const reviewed = (this.flag_rows || []).filter((r) => r.status !== 'Open').length;
-		this.flags_block.$block.find('h3').text(`Claims to check at ${q.hospital}${check ? ` — ${check.label}` : ''} (${fmt(rows.length)})`);
-		const claims = (r) => {
-			const list = (r.claims_involved || '').split(',').map((c) => c.trim()).filter(Boolean);
-			return list.map((c) => record_link('Patient Claim Form', c)).join(', ');
+		const q = this.rv;
+		const rows = this.rv_items();
+		const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+		q.page = Math.min(q.page, pages - 1);
+		const visible = rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
+		const decided = (this.flag_rows || []).filter((r) => r.status !== 'Open').length;
+		this.rv_block.$block.find('h3').text(q.tab === 'open' ? 'Problems to check' : 'Already checked');
+		this.rv_block.$block.find('.css-block-sub').text(q.tab === 'open' ? 'Biggest NWP money first. Click a row to check it, or tick several to decide them together.' : 'Your decisions, latest first. You can open any of them again.');
+
+		const hospitals = {};
+		(this.flag_rows || []).forEach((r) => {
+			if (q.tab === 'open' ? r.status === 'Open' && r.level === q.level : r.status !== 'Open') {
+				const h = r.hospital || r.organization || '—';
+				hospitals[h] = (hospitals[h] || 0) + 1;
+			}
+		});
+		if (q.hospital && !hospitals[q.hospital]) hospitals[q.hospital] = 0;
+		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const claims_cell = (r) => {
+			const list = r.claims || [];
+			if (!list.length) return '—';
+			return `${record_link('Patient Claim Form', list[0])}${list.length > 1 ? ` <span class="css-muted">+ ${fmt(list.length - 1)} more</span>` : ''}`;
 		};
-		const groups = QUALITY_CHECKS.map((c) => ({ ...c, rows: rows.filter((r) => r.check_type === c.key) })).filter((g) => g.rows.length);
-		// Which group is open: the one picked from the cards above, the one
-		// clicked here, or the only one there is.
-		const open_key = q.check || q.open || (groups.length === 1 ? groups[0].key : '');
-		const table = (g) => {
-			const pages = Math.max(1, Math.ceil(g.rows.length / PAGE));
-			q.page = Math.min(q.page, pages - 1);
-			const visible = g.rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
-			return `<table class="css-table css-dq-table">
-					<colgroup><col style="width:48%"><col style="width:28%"><col style="width:24%"></colgroup>
-					<thead><tr><th>Details</th><th>Claim</th><th>Your decision</th></tr></thead>
+		const n_selected = q.selected.size;
+		const all_page = visible.length && visible.every((r) => q.selected.has(r.name));
+
+		const levels = `<div class="css-rv-levels" role="tablist">
+			${LEVELS.map((l) => {
+				const n = by(l.key).length;
+				const on = q.tab === 'open' && q.level === l.key;
+				return `<button type="button" role="tab" aria-selected="${on}" class="css-rv-level css-rv-tone-${l.tone} ${on ? 'active' : ''}" data-level="${l.key}">
+					<span class="css-rv-level-top"><span class="css-rv-level-name">${l.key}</span><span class="css-rv-level-n">${fmt(n)}</span></span>
+					<span class="css-rv-level-hint">${esc(l.hint)}</span>
+				</button>`;
+			}).join('')}
+			<button type="button" role="tab" aria-selected="${q.tab === 'checked'}" class="css-rv-level css-rv-tone-done ${q.tab === 'checked' ? 'active' : ''}" data-tab="checked">
+				<span class="css-rv-level-top"><span class="css-rv-level-name">Already checked</span><span class="css-rv-level-n">${fmt(decided)}</span></span>
+				<span class="css-rv-level-hint">Your decisions — open any again</span>
+			</button>
+		</div>`;
+
+		const toolbar = `<div class="css-rv-toolbar">
+			<select class="form-control input-sm css-rv-hosp" aria-label="Hospital">
+				<option value="">All hospitals</option>
+				${Object.keys(hospitals)
+					.sort((a, b) => a.localeCompare(b))
+					.map((h) => `<option value="${esc(h)}" ${q.hospital === h ? 'selected' : ''}>${esc(h)} (${fmt(hospitals[h])})</option>`)
+					.join('')}
+			</select>
+			<span class="css-muted css-rv-count">${fmt(rows.length)} problem${rows.length === 1 ? '' : 's'} · ${fmt(this.claim_count(rows))} claim${this.claim_count(rows) === 1 ? '' : 's'}</span>
+		</div>`;
+
+		const bulk =
+			q.tab === 'open' && n_selected
+				? `<div class="css-rv-bulk">
+					<span class="css-rv-bulk-n">${fmt(n_selected)} selected</span>
+					${all_page && rows.length > visible.length && n_selected < rows.length ? `<button type="button" class="btn btn-link btn-xs css-rv-every">Select all ${fmt(rows.length)}</button>` : ''}
+					<input type="text" class="form-control input-sm css-rv-bulk-note" placeholder="One note for all (optional)" aria-label="Note for all selected">
+					${DECISIONS.map((d) => `<button type="button" class="btn btn-sm css-rv-decision css-rv-tone-${d.tone} css-rv-bulk-do" data-status="${d.status}">${esc(d.label)}</button>`).join('')}
+					<button type="button" class="btn btn-link btn-xs css-rv-bulk-clear">Clear</button>
+				</div>`
+				: '';
+
+		const table = !rows.length
+			? `<div class="css-empty">${icon('check')}<div>${
+					q.tab === 'open' ? `No ${q.level.toLowerCase()} problems left${q.hospital ? ` at ${esc(q.hospital)}` : ''}.` : 'Nothing checked yet.'
+				}</div></div>`
+			: q.tab === 'open'
+				? `<table class="css-table css-rv-table">
+					<colgroup><col style="width:44px"><col style="width:22%"><col style="width:16%"><col><col style="width:120px"><col style="width:110px"></colgroup>
+					<thead><tr>
+						<th class="css-rv-cb"><input type="checkbox" class="css-rv-all" ${all_page ? 'checked' : ''} aria-label="Select all on this page"></th>
+						<th>Hospital</th><th>Claims</th><th>What looks wrong</th><th class="css-r">NWP money</th><th></th>
+					</tr></thead>
+					<tbody>${visible
+						.map(
+							(r) => `<tr class="css-rv-row ${q.selected.has(r.name) ? 'selected' : ''}" data-name="${esc(r.name)}">
+						<td class="css-rv-cb"><input type="checkbox" class="css-rv-pick" data-name="${esc(r.name)}" ${q.selected.has(r.name) ? 'checked' : ''} aria-label="Select"></td>
+						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || '—')}</div></td>
+						<td class="css-rv-claims">${claims_cell(r)}</td>
+						<td><div class="css-rv-what">${esc(check_label(r.check_type))}</div>
+							<div class="css-muted css-rv-detail">${esc(r.detail || '')}${r.other_problems && r.other_problems.length ? ` · also: ${esc(r.other_problems.map(check_label).join(', ').toLowerCase())}` : ''}</div></td>
+						<td class="css-r css-rv-money ${r.nwp ? '' : 'css-muted'}">${money(r.nwp)}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-check" data-name="${esc(r.name)}">Check →</button></td>
+					</tr>`
+						)
+						.join('')}</tbody>
+				</table>`
+				: `<table class="css-table css-rv-table">
+					<colgroup><col style="width:20%"><col style="width:14%"><col><col style="width:26%"><col style="width:120px"></colgroup>
+					<thead><tr><th>Hospital</th><th>Claims</th><th>What looked wrong</th><th>Decision</th><th></th></tr></thead>
 					<tbody>${visible
 						.map(
 							(r) => `<tr>
-						<td class="css-dq-sub">${esc(r.detail || '')}</td>
-						<td class="css-dq-claims">${claims(r) || '—'}</td>
-						<td><select class="form-control input-xs css-flag-set css-flag-${esc(String(r.status || '').toLowerCase())}" data-name="${esc(r.name)}" aria-label="Your decision">
-							${['Open', 'Resolved', 'Ignored'].map((st) => `<option value="${st}" ${r.status === st ? 'selected' : ''}>${FLAG_STATUS[st]}</option>`).join('')}
-						</select></td>
+						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || '—')}</div></td>
+						<td class="css-rv-claims">${claims_cell(r)}</td>
+						<td><div class="css-rv-what">${esc(check_label(r.check_type))}</div><div class="css-muted css-rv-detail">${esc(r.detail || '')}</div></td>
+						<td><span class="css-rv-pill css-rv-tone-${decision_tone(r.status)}">${esc(FLAG_STATUS[r.status] || r.status)}</span>
+							<div class="css-muted css-rv-detail">${esc([r.reviewed_by_name, r.reviewed_on ? fmt_datetime(r.reviewed_on) : ''].filter(Boolean).join(' · '))}</div>
+							${r.resolution_note ? `<div class="css-rv-note-text">“${esc(r.resolution_note)}”</div>` : ''}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-reopen" data-name="${esc(r.name)}">Open again</button></td>
+					</tr>`
+						)
+						.join('')}</tbody>
+				</table>`;
+
+		const pager =
+			pages > 1
+				? `<div class="css-list-pager">
+					<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${q.page === 0 ? 'disabled' : ''}>Previous</button>
+					<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(Math.min((q.page + 1) * PAGE, rows.length))} of ${fmt(rows.length)}</span>
+					<button type="button" class="btn btn-default btn-xs" data-dir="1" ${q.page >= pages - 1 ? 'disabled' : ''}>Next</button>
+				</div>`
+				: '';
+
+		this.rv_block.$body.html(`<div class="css-rv">${levels}${toolbar}${bulk}<div class="css-rv-tablewrap">${table}</div>${pager}</div>`);
+		const $b = this.rv_block.$body;
+		const rerender = () => this.render_review_list(by);
+		$b.find('.css-rv-level').on('click', (e) => {
+			const $t = $(e.currentTarget);
+			if ($t.data('tab') === 'checked') q.tab = 'checked';
+			else Object.assign(q, { tab: 'open', level: $t.data('level') });
+			q.page = 0;
+			q.selected.clear();
+			rerender();
+		});
+		$b.find('.css-rv-hosp').on('change', (e) => {
+			q.hospital = e.target.value;
+			q.page = 0;
+			q.selected.clear();
+			rerender();
+		});
+		$b.find('.css-rv-pick').on('click', (e) => e.stopPropagation()).on('change', (e) => {
+			const name = $(e.currentTarget).data('name');
+			if (e.target.checked) q.selected.add(name);
+			else q.selected.delete(name);
+			rerender();
+		});
+		$b.find('.css-rv-all').on('change', (e) => {
+			visible.forEach((r) => (e.target.checked ? q.selected.add(r.name) : q.selected.delete(r.name)));
+			rerender();
+		});
+		$b.find('.css-rv-every').on('click', () => {
+			rows.forEach((r) => q.selected.add(r.name));
+			rerender();
+		});
+		$b.find('.css-rv-bulk-clear').on('click', () => {
+			q.selected.clear();
+			rerender();
+		});
+		$b.find('.css-rv-bulk-do').on('click', (e) => {
+			const status = $(e.currentTarget).data('status');
+			const note = $b.find('.css-rv-bulk-note').val() || '';
+			const names = [...q.selected];
+			const label = (DECISIONS.find((d) => d.status === status) || {}).label || status;
+			frappe.confirm(__('Mark {0} problems as "{1}"?', [fmt(names.length), label]), () => this.save_decision(names, status, note));
+		});
+		$b.find('.css-rv-row').on('click', (e) => {
+			if ($(e.target).closest('a, input, button').length) return;
+			const queue = rows.map((r) => r.name);
+			this.open_case(queue, queue.indexOf($(e.currentTarget).data('name')));
+		});
+		$b.find('.css-rv-check').on('click', (e) => {
+			const queue = rows.map((r) => r.name);
+			this.open_case(queue, queue.indexOf($(e.currentTarget).data('name')));
+		});
+		$b.find('.css-rv-reopen').on('click', (e) => this.save_decision([$(e.currentTarget).data('name')], 'Open', null));
+		$b.find('.css-list-pager .btn').on('click', (e) => {
+			q.page += Number($(e.currentTarget).data('dir'));
+			rerender();
+		});
+	}
+
+	// Saves one decision for one or many problems, updates the rows in
+	// place, and re-renders everything that counts them.
+	save_decision(names, status, note) {
+		const single = names.length === 1;
+		const call = single
+			? frappe.xcall(QUALITY_METHOD + 'set_flag_status', { name: names[0], status, resolution_note: note })
+			: frappe.xcall(QUALITY_METHOD + 'set_flags_status', { names: JSON.stringify(names), status, resolution_note: note }, 'POST', {
+					freeze: true,
+					freeze_message: __('Saving…'),
+				});
+		return call.then(() => {
+			const now = frappe.datetime.now_datetime();
+			const set = new Set(names);
+			const was_open = (this.flag_rows || []).filter((r) => set.has(r.name) && r.status === 'Open').length;
+			(this.flag_rows || []).forEach((r) => {
+				if (!set.has(r.name)) return;
+				const prev = r.status;
+				r.status = status;
+				if (note !== null && note !== undefined) r.resolution_note = note;
+				r.reviewed_by_name = status === 'Open' ? null : frappe.session.user_fullname;
+				r.reviewed_on = status === 'Open' ? null : now;
+				if (prev !== 'Open' && this.review_week[prev]) this.review_week[prev] -= 1;
+			});
+			if (status !== 'Open') this.review_week[status] = (this.review_week[status] || 0) + names.length;
+			this.rv.selected.clear();
+			frappe.show_alert(
+				{ message: status === 'Open' ? __('Opened again') : __('{0} marked as {1}', [single ? __('1 problem') : `${fmt(names.length)} ${__('problems')}`, FLAG_STATUS[status]]), indicator: 'green' },
+				3
+			);
+			this.render_review();
+			// Keep the organization popup's counts in step.
+			if (was_open || status === 'Open')
+				frappe.xcall(QUALITY_METHOD + 'get_summary', { organization: this.organization_field.get_value() || undefined }).then((summary) => {
+					this.quality_rows = summary || [];
+					this.render_orgs();
+				});
+		});
+	}
+
+	// One problem at a time: the card, three big decisions, then the next.
+	open_case(queue, pos) {
+		Object.assign(this.rv, { view: 'case', queue, pos: Math.max(0, pos) });
+		this.render_case();
+		this.rv_block.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+
+	close_case() {
+		this.rv.view = 'list';
+		this.render_review();
+	}
+
+	render_case() {
+		const q = this.rv;
+		const $b = this.rv_block.$body;
+		this.rv_block.$block.find('h3').text('Check one problem at a time');
+		this.rv_block.$block.find('.css-block-sub').text('Look at the claims, pick a decision — the next problem opens by itself.');
+		// Skip anything already decided (e.g. in another tab) — move on.
+		while (q.pos < q.queue.length) {
+			const row = (this.flag_rows || []).find((r) => r.name === q.queue[q.pos]);
+			if (row && row.status === 'Open') break;
+			q.pos += 1;
+		}
+		if (q.pos >= q.queue.length) {
+			$b.html(`<div class="css-rv-finished">${icon('check')}
+				<div class="css-rv-finished-title">All done for this list</div>
+				<div class="css-muted">Every problem in it has a decision. You can change any of them under "Already checked".</div>
+				<button type="button" class="btn btn-default btn-sm css-rv-back">← Back to the list</button></div>`);
+			$b.find('.css-rv-back').on('click', () => this.close_case());
+			return;
+		}
+		const row = this.flag_rows.find((r) => r.name === q.queue[q.pos]);
+		const level = LEVELS.find((l) => l.key === row.level) || LEVELS[2];
+		const check = QUALITY_CHECKS.find((c) => c.key === row.check_type) || { label: row.check_type, question: '' };
+		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const left = q.queue.length - q.pos;
+		const pct = Math.round((q.pos * 100) / q.queue.length);
+		$b.html(this.skeleton());
+		const token = (this.case_token = (this.case_token || 0) + 1);
+		frappe.xcall(QUALITY_METHOD + 'get_case', { name: row.name }).then((data) => {
+			if (token !== this.case_token || this.rv.view !== 'case') return;
+			const claims = (data && data.claims) || [];
+			const doc = (url) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener" class="css-rv-doc-ok">View</a>` : '<span class="css-rv-doc-missing">Missing</span>');
+			const wrong = [
+				esc(row.detail || check.label),
+				...(row.other_problems || []).map((p) => `Also: ${esc(check_label(p).toLowerCase())}`),
+				row.nwp ? `NWP is paying <strong>${esc(money(row.nwp))}</strong> on ${claims.length > 1 || (data && data.total_claims > 1) ? 'these claims' : 'this claim'}` : 'NWP paid nothing on these claims',
+			];
+			$b.html(`
+				<div class="css-rv-casebar">
+					<button type="button" class="btn btn-default btn-xs css-rv-back">← Back to list</button>
+					<span class="css-rv-casepos">Problem ${fmt(q.pos + 1)} of ${fmt(q.queue.length)}</span>
+					<div class="css-rv-bar css-rv-bar-thin"><span style="width:${pct}%"></span></div>
+					<span class="css-muted css-rv-left">${fmt(left)} left</span>
+					<button type="button" class="btn btn-default btn-xs css-rv-skip">Skip for now →</button>
+				</div>
+				<div class="css-rv-card">
+					<div class="css-rv-card-head">
+						<span class="css-rv-pill css-rv-tone-${level.tone}">${level.key}</span>
+						<span class="css-rv-card-title">${esc(check.label)}</span>
+						<span class="css-rv-card-hosp">${icon('building')}${esc(row.hospital || row.organization || '')}${row.organization && row.organization !== row.hospital ? ` <span class="css-muted">· ${esc(row.organization)}</span>` : ''}</span>
+					</div>
+					<div class="css-rv-wrong">
+						<div class="css-rv-col-title">What looks wrong</div>
+						<ul>${wrong.map((w) => `<li>${w}</li>`).join('')}</ul>
+						${check.question ? `<div class="css-muted css-rv-rule">This check looks for: ${esc(check.question)}</div>` : ''}
+					</div>
+					<div class="css-rv-claimsbox">
+						<div class="css-rv-col-title">The claim${claims.length === 1 ? '' : 's'}${data && data.total_claims > claims.length ? ` <span class="css-muted">(first ${fmt(claims.length)} of ${fmt(data.total_claims)})</span>` : ''}</div>
+						<div class="css-rv-tablewrap"><table class="css-table css-rv-ctable">
+							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Prescription</th><th>Final bill</th></tr></thead>
+							<tbody>${claims
+								.map(
+									(c) => `<tr>
+								<td>${record_link('Patient Claim Form', c.name)}</td>
+								<td>${esc(c.patient_id || '—')}${c.age || c.gender ? `<div class="css-muted css-rv-detail">${esc([c.age, c.gender].filter(Boolean).join(' · '))}</div>` : ''}</td>
+								<td class="css-nowrap">${c.date_of_visit ? esc(moment(c.date_of_visit).format('D MMM YYYY')) : '—'}</td>
+								<td>${esc(c.type_of_service || '—')}</td>
+								<td class="css-r css-nowrap">${esc(money(c.total_actual_final_bill_in_rs))}</td>
+								<td class="css-r css-nowrap"><strong>${esc(money(c.apf_contribution))}</strong></td>
+								<td>${esc(c.approval_status || '—')}</td>
+								<td>${doc(c.upload_prescription)}</td>
+								<td>${doc(c.upload_final_bill)}</td>
+							</tr>`
+								)
+								.join('')}</tbody>
+						</table></div>
+					</div>
+					<div class="css-rv-decide">
+						<label class="css-rv-note-label"><span>Note <span class="css-muted">(optional)</span></span>
+							<input type="text" class="form-control css-rv-note" placeholder="What did you find?">
+						</label>
+						<div class="css-rv-buttons">
+							${DECISIONS.map((d) => `<button type="button" class="btn css-rv-decision css-rv-tone-${d.tone} css-rv-case-do" data-status="${d.status}">${esc(d.label)}</button>`).join('')}
+						</div>
+					</div>
+				</div>`);
+			$b.find('.css-rv-back').on('click', () => this.close_case());
+			$b.find('.css-rv-skip').on('click', () => {
+				q.pos += 1;
+				this.render_case();
+			});
+			$b.find('.css-rv-case-do').on('click', (e) => {
+				$b.find('.css-rv-case-do').prop('disabled', true);
+				const status = $(e.currentTarget).data('status');
+				this.save_decision([row.name], status, $b.find('.css-rv-note').val() || '')
+					.then(() => this.rv_block.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' }))
+					.catch(() => $b.find('.css-rv-case-do').prop('disabled', false));
+			});
+		});
+	}
+
+	// Problems marked "Ask hospital to fix", one downloadable list per
+	// hospital. When the hospital corrects a claim and it syncs again, the
+	// problem is marked fixed on its own.
+	render_send_back() {
+		const rows = (this.flag_rows || []).filter((r) => r.status === 'Ask Hospital');
+		const groups = {};
+		rows.forEach((r) => {
+			const h = r.hospital || r.organization || '—';
+			(groups[h] = groups[h] || []).push(r);
+		});
+		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const list = Object.entries(groups).sort((a, b) => b[1].length - a[1].length);
+		this.send_block.$block.find('h3').text(`Send back to the hospital${list.length ? ` (${fmt(list.length)})` : ''}`);
+		this.send_block.$body.html(
+			list.length
+				? `<table class="css-table css-rv-table">
+					<colgroup><col style="width:30%"><col style="width:12%"><col><col style="width:150px"></colgroup>
+					<thead><tr><th>Hospital</th><th class="css-r">Claims</th><th>What to fix</th><th></th></tr></thead>
+					<tbody>${list
+						.map(
+							([h, items]) => `<tr>
+						<td><div class="css-rv-hospital">${esc(h)}</div><div class="css-muted css-rv-detail">${fmt(items.length)} problem${items.length === 1 ? '' : 's'}</div></td>
+						<td class="css-r"><strong>${fmt(this.claim_count(items))}</strong></td>
+						<td class="css-rv-detail">${esc([...new Set(items.map((r) => check_label(r.check_type)))].join(' · '))}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-download" data-hospital="${esc(h)}">${icon('download')} Download list</button></td>
 					</tr>`
 						)
 						.join('')}</tbody>
 				</table>
-				${
-					pages > 1
-						? `<div class="css-list-pager">
-							<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${q.page === 0 ? 'disabled' : ''}>Previous</button>
-							<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(Math.min((q.page + 1) * PAGE, g.rows.length))} of ${fmt(g.rows.length)}</span>
-							<button type="button" class="btn btn-default btn-xs" data-dir="1" ${q.page >= pages - 1 ? 'disabled' : ''}>Next</button>
-						</div>`
-						: ''
-				}`;
-		};
-		this.flags_block.$body.html(`
-			<div class="css-dq-bar">
-				<button type="button" class="btn btn-default btn-xs css-dq-back">← All hospitals</button>
-				${check ? `<button type="button" class="btn btn-default btn-xs css-dq-clear">Show all checks</button>` : ''}
-				<label class="css-dq-toggle"><input type="checkbox" class="css-dq-show-reviewed" ${q.status ? '' : 'checked'}> Also show claims already checked (${fmt(reviewed)})</label>
-			</div>
-			${
-				groups.length
-					? groups
-							.map((g) => {
-								const is_open = g.key === open_key;
-								return `<div class="css-dq-group ${is_open ? 'open' : ''}">
-								<button type="button" class="css-dq-group-head" data-check="${esc(g.key)}" aria-expanded="${is_open}">
-									<span class="css-dq-group-arrow" aria-hidden="true">${is_open ? '▾' : '▸'}</span>
-									<span class="css-dq-group-text"><strong>${esc(g.label)}</strong><span class="css-muted">${esc(g.question)}</span></span>
-									<span class="css-dq-group-count">${fmt(g.rows.length)}</span>
-								</button>
-								${is_open ? `<div class="css-dq-group-body">${table(g)}</div>` : ''}
-							</div>`;
-							})
-							.join('')
-					: `<div class="css-empty">${icon('check')}<div>${q.status ? 'Nothing left to check.' : 'No suspicious claims.'}</div></div>`
-			}`);
-		const $b = this.flags_block.$body;
-		$b.find('.css-dq-clear').on('click', () => this.set_flag_filter({ check: '' }));
-		$b.find('.css-dq-back').on('click', () => this.set_flag_filter({ hospital: '', open: '' }));
-		$b.find('.css-dq-show-reviewed').on('change', (e) => this.set_flag_filter({ status: e.target.checked ? '' : 'Open' }));
-		$b.find('.css-dq-group-head').on('click', (e) => {
-			const key = $(e.currentTarget).data('check');
-			if (q.check) return; // a card above picked this check; keep it open
-			q.open = key === open_key ? 'none' : key;
-			q.page = 0;
-			this.render_flags();
-		});
-		$b.find('.css-list-pager .btn').on('click', (e) => {
-			q.page += Number($(e.currentTarget).data('dir'));
-			this.render_flags();
-		});
-		$b.find('.css-flag-set').on('change', (e) => this.set_flag_status($(e.currentTarget).data('name'), e.target.value));
-	}
-
-	// First view: one row per hospital with what was found there, biggest
-	// first. The claims themselves show only after picking a hospital.
-	render_flag_hospitals() {
-		const q = this.qf;
-		const groups = {};
-		this.filtered_flags().forEach((r) => {
-			const key = r.hospital || r.organization || '—';
-			const g = (groups[key] = groups[key] || { key, organization: r.organization, total: 0, checks: {} });
-			g.total += 1;
-			g.checks[r.check_type] = (g.checks[r.check_type] || 0) + 1;
-		});
-		const list = Object.values(groups).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
-		const check = QUALITY_CHECKS.find((c) => c.key === q.check);
-		const reviewed = (this.flag_rows || []).filter((r) => r.status !== 'Open').length;
-		this.flags_block.$block.find('h3').text(`Hospitals with suspicious claims${check ? ` — ${check.label}` : ''} (${fmt(list.length)})`);
-		const found = (g) =>
-			QUALITY_CHECKS.filter((c) => g.checks[c.key])
-				.map((c) => `<div class="css-dq-found"><strong>${fmt(g.checks[c.key])}</strong> ${esc(c.label.toLowerCase())}</div>`)
-				.join('');
-		this.flags_block.$body.html(`
-			<div class="css-dq-bar">
-				${check ? `<button type="button" class="btn btn-default btn-xs css-dq-clear">Show all checks</button>` : ''}
-				<label class="css-dq-toggle"><input type="checkbox" class="css-dq-show-reviewed" ${q.status ? '' : 'checked'}> Also count claims already checked (${fmt(reviewed)})</label>
-			</div>
-			${
-				list.length
-					? `<table class="css-table css-dq-table">
-						<colgroup><col style="width:34%"><col style="width:36%"><col style="width:14%"><col style="width:16%"></colgroup>
-						<thead><tr><th>Hospital</th><th>What was found</th><th class="css-r">Claims</th><th></th></tr></thead>
-						<tbody>${list
-							.map(
-								(g) => `<tr class="css-dq-hosp" data-key="${esc(g.key)}" tabindex="0">
-							<td><div class="css-dq-org">${esc(g.key)}</div>${g.organization && g.organization !== g.key ? `<div class="css-muted css-dq-sub">${esc(g.organization)}</div>` : ''}</td>
-							<td>${found(g)}</td>
-							<td class="css-r"><span class="css-dq-total">${fmt(g.total)}</span></td>
-							<td class="css-r"><button type="button" class="btn btn-primary btn-xs css-dq-open" data-key="${esc(g.key)}">Check claims →</button></td>
-						</tr>`
-							)
-							.join('')}</tbody>
-					</table>`
-					: `<div class="css-empty">${icon('check')}<div>No hospital has suspicious claims${check ? ' for this check' : ''}.</div></div>`
-			}`);
-		const $b = this.flags_block.$body;
-		$b.find('.css-dq-clear').on('click', () => this.set_flag_filter({ check: '' }));
-		$b.find('.css-dq-show-reviewed').on('change', (e) => this.set_flag_filter({ status: e.target.checked ? '' : 'Open' }));
-		$b.find('.css-dq-hosp').on('click keydown', (e) => {
-			if (e.type === 'keydown' && e.key !== 'Enter') return;
-			this.set_flag_filter({ hospital: String($(e.currentTarget).data('key')) });
-			this.flags_block.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
-		});
-	}
-
-	set_flag_status(name, status) {
-		frappe.xcall(QUALITY_METHOD + 'set_flag_status', { name, status }).then(() => {
-			const row = (this.flag_rows || []).find((r) => r.name === name);
-			if (row) row.status = status;
-			frappe.show_alert({ message: __('Marked as {0}', [FLAG_STATUS[status] || status]), indicator: status === 'Open' ? 'orange' : 'green' }, 3);
-			// Recount from the server so the cards and tab badge stay exact.
-			frappe.xcall(QUALITY_METHOD + 'get_summary', { organization: this.organization_field.get_value() || undefined }).then((summary) => {
-				this.quality_rows = summary || [];
-				this.render_quality();
-				this.render_flags();
-				this.render_orgs();
-			});
+				<p class="css-muted css-rv-foot">When the hospital fixes a claim and it reaches central again, the problem is marked fixed on its own.</p>`
+				: `<div class="css-empty css-rv-empty-small"><div>Nothing sent back yet. Problems you mark "Ask hospital to fix" collect here, one list per hospital.</div></div>`
+		);
+		this.send_block.$body.find('.css-rv-download').on('click', (e) => {
+			const h = String($(e.currentTarget).data('hospital'));
+			const items = groups[h] || [];
+			download_csv(
+				`fix-list-${h.replace(/[^A-Za-z0-9]+/g, '-')}-${frappe.datetime.now_date()}.csv`,
+				['Hospital', 'Organization', 'Problem', 'Details', 'Claims', 'Note', 'Marked by', 'Marked on'],
+				items.map((r) => [r.hospital, r.organization, check_label(r.check_type), r.detail, (r.claims || []).join(', '), r.resolution_note || '', r.reviewed_by_name || '', r.reviewed_on || ''])
+			);
 		});
 	}
 
@@ -1189,11 +1496,23 @@ class CentralSyncStatus {
 	}
 
 	export_flags() {
-		const rows = this.filtered_flags();
+		const rows = this.rv_items();
 		download_csv(
-			`data-quality-flags-${frappe.datetime.now_date()}.csv`,
-			['Organization', 'Hospital', 'Check', 'Detail', 'Claims', 'Flagged At', 'Status'],
-			rows.map((r) => [r.organization, r.hospital, r.check_type, r.detail, r.claims_involved, r.flagged_at, r.status])
+			`data-quality-${frappe.datetime.now_date()}.csv`,
+			['Level', 'Organization', 'Hospital', 'Problem', 'Details', 'Claims', 'NWP money', 'Decision', 'Note', 'Marked by', 'Marked on'],
+			rows.map((r) => [
+				r.level,
+				r.organization,
+				r.hospital,
+				(QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label || r.check_type,
+				r.detail,
+				(r.claims || []).join(', '),
+				r.nwp,
+				FLAG_STATUS[r.status] || r.status,
+				r.resolution_note || '',
+				r.reviewed_by_name || '',
+				r.reviewed_on || '',
+			])
 		);
 	}
 
@@ -1828,6 +2147,108 @@ class CentralSyncStatus {
 .css-dq-group-text .css-muted{font-size:12px;}
 .css-dq-group-count{font-size:13px;font-weight:700;color:#b54708;background:#fdf3e1;border-radius:999px;padding:2px 10px;}
 .css-dq-group-body .css-dq-table{margin:0;}
+/* Data quality review */
+.css-rv-top{display:flex;flex-direction:column;gap:12px;margin-bottom:16px;}
+.css-rv-hero{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;}
+@media (max-width:900px){.css-rv-hero{grid-template-columns:1fr;}}
+.css-rv-answer{display:flex;align-items:center;gap:14px;padding:18px 20px;border-radius:12px;border:1px solid;}
+.css-rv-answer .css-icon{width:26px;height:26px;}
+.css-rv-answer-text{flex:1;min-width:0;}
+.css-rv-answer-title{font-size:18px;font-weight:700;line-height:1.3;}
+.css-rv-answer-sub{font-size:13px;margin-top:4px;line-height:1.45;}
+.css-rv-answer .css-rv-start{flex:none;min-height:36px;padding:6px 16px;font-weight:600;}
+.css-rv-answer.css-rv-tone-danger{background:#fdf1f1;border-color:#f3c4c4;color:#8a1c1c;}
+.css-rv-answer.css-rv-tone-warn{background:#fdf6ea;border-color:#f3d9a8;color:#7a4a0b;}
+.css-rv-answer.css-rv-tone-ok{background:#eef8f2;border-color:#b6e1c6;color:#1d5b2b;}
+.css-rv-progress{display:flex;flex-direction:column;gap:6px;padding:16px 18px;border:1px solid var(--border-color);border-radius:12px;background:var(--card-bg);}
+.css-rv-progress-label{font-size:12.5px;color:var(--text-muted);}
+.css-rv-progress-num{font-size:22px;font-weight:700;}
+.css-rv-progress-num span{font-size:13.5px;font-weight:500;color:var(--text-muted);}
+.css-rv-progress-sub{font-size:12px;color:var(--text-muted);line-height:1.4;}
+.css-rv-bar{height:8px;border-radius:999px;background:var(--gray-100,#eef0f2);overflow:hidden;}
+.css-rv-bar span{display:block;height:100%;background:#2f9e5a;border-radius:999px;transition:width .3s;}
+.css-rv-bar-thin{height:6px;flex:1;min-width:80px;}
+.css-rv-bar-thin span{background:#2490ef;}
+.css-rv-note{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:#fdf6ea;border:1px solid #f3d9a8;color:#5f4b2a;font-size:13px;line-height:1.45;}
+.css-rv-note .css-icon{width:18px;height:18px;flex:none;margin-top:1px;color:#975a16;}
+.css-rv-note strong{display:block;color:#7a4a0b;}
+.css-rv{display:flex;flex-direction:column;gap:12px;padding:4px 16px 16px;}
+.css-rv-levels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+@media (max-width:900px){.css-rv-levels{grid-template-columns:repeat(2,minmax(0,1fr));}}
+.css-rv-level{display:flex;flex-direction:column;gap:3px;padding:10px 14px;text-align:left;border:1.5px solid var(--border-color);border-radius:10px;background:var(--card-bg);font:inherit;color:inherit;cursor:pointer;}
+.css-rv-level:hover{border-color:#90c2f5;}
+.css-rv-level-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+.css-rv-level-name{font-size:14px;font-weight:600;}
+.css-rv-level-n{font-size:18px;font-weight:700;}
+.css-rv-level-hint{font-size:11.5px;color:var(--text-muted);line-height:1.35;}
+.css-rv-level.css-rv-tone-danger .css-rv-level-n{color:#c92a2a;}
+.css-rv-level.css-rv-tone-warn .css-rv-level-n{color:#975a16;}
+.css-rv-level.css-rv-tone-muted .css-rv-level-n{color:#5f6b76;}
+.css-rv-level.css-rv-tone-done .css-rv-level-n{color:#1e5fae;}
+.css-rv-level.active.css-rv-tone-danger{border-color:#c92a2a;background:#fdf1f1;}
+.css-rv-level.active.css-rv-tone-warn{border-color:#c47f17;background:#fdf6ea;}
+.css-rv-level.active.css-rv-tone-muted{border-color:#8a939c;background:#f5f6f7;}
+.css-rv-level.active.css-rv-tone-done{border-color:#2490ef;background:#f3f8fe;}
+.css-rv-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.css-rv-toolbar .css-rv-hosp{width:auto;min-width:240px;max-width:360px;}
+.css-rv-count{font-size:12.5px;}
+.css-rv-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#f3f8fe;border:1px solid #cfe3fb;}
+.css-rv-bulk-n{font-weight:600;font-size:13px;margin-right:4px;}
+.css-rv-bulk .css-rv-bulk-note{flex:1;min-width:200px;}
+.css-rv-tablewrap{overflow-x:auto;border:1px solid var(--border-color);border-radius:10px;}
+.css-rv-tablewrap .css-table{margin:0;}
+.css-rv-table{table-layout:fixed;}
+.css-rv-table td{vertical-align:middle;}
+.css-rv-cb{text-align:center;}
+.css-rv-cb input{width:16px;height:16px;cursor:pointer;}
+.css-rv-row{cursor:pointer;}
+.css-rv-row:hover td{background:#f7fafe;}
+.css-rv-row.selected td{background:#eef5fd;}
+.css-rv-hospital{font-weight:600;font-size:13px;line-height:1.35;}
+.css-rv-what{font-weight:600;font-size:13px;}
+.css-rv-detail{font-size:12px;line-height:1.45;margin-top:2px;}
+.css-rv-money{font-weight:700;white-space:nowrap;}
+.css-rv-claims{font-size:13px;}
+.css-rv-pill{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap;}
+.css-rv-pill.css-rv-tone-danger{background:#fdecec;color:#c92a2a;}
+.css-rv-pill.css-rv-tone-warn{background:#fdf3e1;color:#975a16;}
+.css-rv-pill.css-rv-tone-ok{background:#e9f7ef;color:#237032;}
+.css-rv-pill.css-rv-tone-muted{background:#f3f4f6;color:#5f6b76;}
+.css-rv-note-text{font-size:12px;font-style:italic;margin-top:3px;color:var(--text-color);}
+.css-rv-foot{font-size:12px;margin:10px 16px 14px;}
+.css-rv-empty-small{padding:18px 16px;min-height:0;}
+.css-rv-table .btn-xs{white-space:nowrap;}
+.css-rv-casebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:4px 16px 12px;}
+.css-rv-casepos{font-weight:600;font-size:13px;}
+.css-rv-left{font-size:12.5px;}
+.css-rv-card{margin:0 16px 16px;border:1px solid var(--border-color);border-radius:12px;overflow:hidden;}
+.css-rv-card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;background:var(--subtle-fg,#f7f8f9);border-bottom:1px solid var(--border-color);}
+.css-rv-card-title{font-size:16px;font-weight:700;}
+.css-rv-card-hosp{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;}
+.css-rv-card-hosp .css-icon{width:16px;height:16px;color:#1e5fae;}
+.css-rv-col-title{font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px;}
+.css-rv-wrong{padding:14px 18px;border-bottom:1px solid var(--border-color);background:#fffafa;}
+.css-rv-wrong .css-rv-col-title{color:#c92a2a;}
+.css-rv-wrong ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:14px;line-height:1.45;}
+.css-rv-rule{font-size:12px;margin-top:8px;}
+.css-rv-claimsbox{padding:14px 18px;}
+.css-rv-ctable td,.css-rv-ctable th{white-space:nowrap;}
+.css-rv-doc-ok{font-weight:600;color:#237032;}
+.css-rv-doc-missing{font-weight:700;color:#c92a2a;}
+.css-rv-decide{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;padding:14px 18px;border-top:1px solid var(--border-color);background:var(--subtle-fg,#fbfbfc);}
+.css-rv-note-label{flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px;margin:0;font-size:12.5px;font-weight:600;}
+.css-rv-buttons{display:flex;gap:10px;flex-wrap:wrap;}
+.css-rv-decision{min-height:40px;padding:8px 16px;font-weight:700;border:1.5px solid;border-radius:10px;}
+.css-rv-bulk .css-rv-decision{min-height:32px;padding:4px 12px;font-size:12.5px;}
+.css-rv-decision.css-rv-tone-ok{background:#e9f7ef;color:#1d6b33;border-color:#7cc896;}
+.css-rv-decision.css-rv-tone-ok:hover{background:#d6f0df;}
+.css-rv-decision.css-rv-tone-warn{background:#fdf3e1;color:#8a5212;border-color:#e3b86c;}
+.css-rv-decision.css-rv-tone-warn:hover{background:#fae7c6;}
+.css-rv-decision.css-rv-tone-danger{background:#fdecec;color:#b02525;border-color:#ec9a9a;}
+.css-rv-decision.css-rv-tone-danger:hover{background:#fadada;}
+.css-rv-finished{display:flex;flex-direction:column;align-items:center;gap:8px;padding:36px 16px;text-align:center;}
+.css-rv-finished .css-icon{width:32px;height:32px;color:#2f9e5a;}
+.css-rv-finished-title{font-size:16px;font-weight:700;}
 .css-dq-table td{vertical-align:top;}
 .css-dq-org,.css-dq-what{font-weight:600;}
 .css-dq-sub{font-size:12px;margin-top:2px;line-height:1.45;}

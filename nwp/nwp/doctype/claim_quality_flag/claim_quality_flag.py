@@ -66,7 +66,9 @@ def _detect_too_many_subsidies():
 		(TOO_MANY_SUBSIDIES_THRESHOLD,),
 		as_dict=True,
 	)
+	seen = set()
 	for r in rows:
+		seen.add((r.hospital, r.patient_id))
 		_upsert_flag(
 			"Too Many Subsidies",
 			r.organization,
@@ -76,6 +78,7 @@ def _detect_too_many_subsidies():
 			match_key=r.patient_id,
 			patient_id=r.patient_id,
 		)
+	_clear_stale_flags("Too Many Subsidies", seen)
 
 
 def _detect_duplicate_invoice_number():
@@ -94,7 +97,9 @@ def _detect_duplicate_invoice_number():
 		""",
 		as_dict=True,
 	)
+	seen = set()
 	for r in rows:
+		seen.add((r.hospital, r.invoice_number))
 		_upsert_flag(
 			"Duplicate Invoice Number",
 			r.organization,
@@ -104,6 +109,7 @@ def _detect_duplicate_invoice_number():
 			match_key=r.invoice_number,
 			invoice_number=r.invoice_number,
 		)
+	_clear_stale_flags("Duplicate Invoice Number", seen)
 
 
 def _detect_same_patient_same_visit():
@@ -147,18 +153,48 @@ def _detect_same_patient_same_visit():
 			match_key=match_key,
 			patient_id=r.patient_id,
 		)
-	_clear_stale_open_flags("Same Patient Same Visit", seen)
+	_clear_stale_flags("Same Patient Same Visit", seen)
 
 
-def _clear_stale_open_flags(check_type, seen):
-	"""Removes flags still waiting for a decision whose problem no longer
-	matches the check (data fixed, or the rule got stricter). Flags a person
-	already decided on are kept as a record."""
+def _clear_stale_flags(check_type, seen):
+	"""A flag whose problem is no longer found (data fixed, or the rule got
+	stricter): still waiting for a decision -> removed; sent back to the
+	hospital -> marked fixed, since the hospital corrected it. Every other
+	decision a person made is kept as a record."""
 	for f in frappe.get_all(
-		"Claim Quality Flag", filters={"check_type": check_type, "status": "Open"}, fields=["name", "hospital", "match_key"]
+		"Claim Quality Flag",
+		filters={"check_type": check_type, "status": ["in", ["Open", "Ask Hospital"]]},
+		fields=["name", "hospital", "match_key", "status"],
 	):
-		if (f.hospital, f.match_key) not in seen:
+		if (f.hospital, f.match_key) in seen:
+			continue
+		if f.status == "Open":
 			frappe.delete_doc("Claim Quality Flag", f.name, ignore_permissions=True, force=True)
+		else:
+			frappe.db.set_value(
+				"Claim Quality Flag",
+				f.name,
+				{"status": "Resolved", "resolution_note": "Fixed by the hospital — the problem is no longer found."},
+			)
+
+
+def hospitals_not_sharing_documents():
+	"""Hospitals whose claims reach central with (almost) no prescription or
+	final bill files — an organization can choose not to share those files
+	(Org Sync Settings > excluded claim fields). For them "approved without
+	documents" would flag nearly every claim, so that check is skipped:
+	at least 10 approved claims and under 5% with any document."""
+	rows = frappe.db.sql(
+		"""
+		SELECT organization_copy AS hospital, COUNT(*) AS approved,
+		       SUM(IFNULL(upload_prescription, '') != '' OR IFNULL(upload_final_bill, '') != '') AS with_docs
+		FROM `tabPatient Claim Form`
+		WHERE approval_status = 'Approved' AND IFNULL(organization_copy, '') != ''
+		GROUP BY organization_copy
+		""",
+		as_dict=True,
+	)
+	return sorted(r.hospital for r in rows if r.approved >= 10 and (r.with_docs or 0) * 20 < r.approved)
 
 
 def _detect_approved_missing_document():
@@ -169,8 +205,10 @@ def _detect_approved_missing_document():
 		filters={"approval_status": "Approved"},
 		fields=["name", "organization", "organization_copy", "upload_prescription", "upload_final_bill"],
 	)
+	skip = set(hospitals_not_sharing_documents())
+	seen = set()
 	for r in rows:
-		if not r.organization_copy:
+		if not r.organization_copy or r.organization_copy in skip:
 			continue
 		missing = []
 		if not r.upload_prescription:
@@ -178,6 +216,7 @@ def _detect_approved_missing_document():
 		if not r.upload_final_bill:
 			missing.append("Final Bill")
 		if missing:
+			seen.add((r.organization_copy, r.name))
 			_upsert_flag(
 				"Approved Missing Document",
 				r.organization,
@@ -186,6 +225,7 @@ def _detect_approved_missing_document():
 				r.name,
 				match_key=r.name,
 			)
+	_clear_stale_flags("Approved Missing Document", seen)
 
 
 @frappe.whitelist()
@@ -267,21 +307,135 @@ def get_flags(organization=None, check_type=None, status=None):
 	)
 
 
+DECISIONS = ("Open", "Resolved", "Ignored", "Ask Hospital", "Suspected Fraud")
+
+
+def _save_decision(names, status, note=None):
+	if status not in DECISIONS:
+		frappe.throw("Invalid status.")
+	reviewed = {"reviewed_by": None, "reviewed_on": None} if status == "Open" else {"reviewed_by": frappe.session.user, "reviewed_on": now_datetime()}
+	for name in names:
+		if not frappe.db.exists("Claim Quality Flag", name):
+			frappe.throw(f"No such flag: {name}")
+		values = {"status": status, **reviewed}
+		if note is not None:
+			values["resolution_note"] = note
+		frappe.db.set_value("Claim Quality Flag", name, values)
+	frappe.db.commit()
+
+
 @frappe.whitelist()
 def set_flag_status(name, status, resolution_note=None):
 	frappe.only_for("System Manager")
 	if not _is_central_site():
 		return None
-	if status not in ("Open", "Resolved", "Ignored"):
-		frappe.throw("Invalid status.")
-	if not frappe.db.exists("Claim Quality Flag", name):
-		frappe.throw("No such flag.")
-	values = {"status": status}
-	if resolution_note is not None:
-		values["resolution_note"] = resolution_note
-	frappe.db.set_value("Claim Quality Flag", name, values)
-	frappe.db.commit()
+	_save_decision([name], status, resolution_note)
 	return "ok"
+
+
+@frappe.whitelist()
+def set_flags_status(names, status, resolution_note=None):
+	"""One decision (and one note) for many flags at once."""
+	frappe.only_for("System Manager")
+	if not _is_central_site():
+		return None
+	names = frappe.parse_json(names) if isinstance(names, str) else names
+	if not names or len(names) > 5000:
+		frappe.throw("Pick between 1 and 5,000 items.")
+	_save_decision(names, status, resolution_note)
+	return len(names)
+
+
+def _claim_names(flag):
+	return [c.strip() for c in (flag.claims_involved or "").split(",") if c.strip()]
+
+
+@frappe.whitelist()
+def get_review(organization=None):
+	"""Everything the data quality review screen needs in one call: every
+	flag with its claims, the NWP money on them and a level —
+	  High:   NWP paid money and the claims have more than one problem
+	  Medium: NWP paid money, one problem
+	  Low:    NWP paid nothing (no money has gone out)
+	plus this week's progress and the hospitals whose documents check is
+	paused because they don't share document files."""
+	frappe.only_for("System Manager")
+	if not _is_central_site():
+		return {}
+	filters = {"organization": organization} if organization else {}
+	flags = frappe.get_all(
+		"Claim Quality Flag",
+		filters=filters,
+		fields=[
+			"name", "check_type", "organization", "hospital", "patient_id", "invoice_number",
+			"detail", "claims_involved", "status", "resolution_note", "reviewed_by", "reviewed_on",
+		],
+		order_by="hospital asc, name asc",
+	)
+	all_claims = sorted({c for f in flags for c in _claim_names(f)})
+	nwp = {}
+	for i in range(0, len(all_claims), 1000):
+		chunk = all_claims[i : i + 1000]
+		for row in frappe.get_all(
+			"Patient Claim Form", filters={"name": ["in", chunk]}, fields=["name", "apf_contribution"]
+		):
+			nwp[row.name] = row.apf_contribution or 0
+	# Which problems each claim has (open flags only).
+	problems = {}
+	for f in flags:
+		if f.status == "Open":
+			for c in _claim_names(f):
+				problems.setdefault(c, set()).add(f.check_type)
+	names = {}
+	items = []
+	for f in flags:
+		claims = _claim_names(f)
+		money = sum(nwp.get(c, 0) for c in claims)
+		many = any(len(problems.get(c, ())) > 1 for c in claims)
+		level = "High" if money > 0 and many else "Medium" if money > 0 else "Low"
+		if f.reviewed_by and f.reviewed_by not in names:
+			names[f.reviewed_by] = frappe.utils.get_fullname(f.reviewed_by)
+		items.append(
+			{
+				**f,
+				"claims": claims,
+				"nwp": money,
+				"level": level,
+				"other_problems": sorted({p for c in claims for p in problems.get(c, ())} - {f.check_type}),
+				"reviewed_by_name": names.get(f.reviewed_by) if f.reviewed_by else None,
+			}
+		)
+	week_start = frappe.utils.get_first_day_of_week(frappe.utils.nowdate())
+	week = {}
+	for f in flags:
+		if f.status != "Open" and f.reviewed_on and frappe.utils.getdate(f.reviewed_on) >= week_start:
+			week[f.status] = week.get(f.status, 0) + 1
+	return {"items": items, "week": week, "paused": hospitals_not_sharing_documents()}
+
+
+@frappe.whitelist()
+def get_case(name):
+	"""One flag with the facts of each of its claims, for the one-at-a-time
+	review card."""
+	frappe.only_for("System Manager")
+	if not _is_central_site():
+		return {}
+	flag = frappe.get_doc("Claim Quality Flag", name)
+	claims = []
+	for c in _claim_names(flag)[:12]:
+		row = frappe.db.get_value(
+			"Patient Claim Form",
+			c,
+			[
+				"name", "patient_id", "name1", "age", "gender", "date_of_visit", "type_of_service",
+				"final_diagnosis", "total_actual_final_bill_in_rs", "apf_contribution", "approval_status",
+				"invoice_number", "invoice_date", "upload_prescription", "upload_final_bill",
+			],
+			as_dict=True,
+		)
+		if row:
+			claims.append(row)
+	return {"flag": flag.as_dict(), "claims": claims, "total_claims": len(_claim_names(flag))}
 
 
 @frappe.whitelist()
