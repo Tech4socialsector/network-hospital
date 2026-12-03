@@ -1,5 +1,8 @@
+import re
+
 import frappe
-from frappe.utils import cint, get_first_day, now_datetime
+from frappe.query_builder.functions import Count, Sum
+from frappe.utils import cint, flt, get_first_day, now_datetime
 
 from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
 	CLAIM_FIELDS,
@@ -8,7 +11,6 @@ from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
 	STATUS_DOCTYPES,
 	excluded_claim_field_names,
 	excluded_registration_field_names,
-	status_detail_reason,
 )
 
 # Reference_doctype -> the short label used everywhere else on this page.
@@ -37,6 +39,66 @@ DOCTYPES = (
 )
 
 
+# Money fields summed per record type for the central organization view —
+# claims: the full bill and the NWP contribution; budgets and disbursements:
+# their amount. Only records that have reached central can be summed.
+AMOUNT_FIELDS = {
+	"Patient Claim Form": {"bill": "total_actual_final_bill_in_rs", "nwp": "apf_contribution"},
+	"Network Hospital Budget": {"amount": "total_budget"},
+	"Budget Disbursement": {"amount": "disbursed_amount"},
+}
+
+
+@frappe.whitelist(methods=["GET"])
+def get_org_amounts(organization: str) -> dict:
+	"""Central-side: rupee totals for one organization, per record type —
+	"after" over the records central holds now, "deleted" from the amounts
+	saved on Central Sync Deletion Log when central removed its copy, and
+	"before" = after + deleted. Deletions logged before amounts were saved
+	are counted in "unknown" so the page can say they're not included."""
+	out = {}
+	log = frappe.qb.DocType("Central Sync Deletion Log")
+	for doctype, label, org_field, _hospital_field, _group in DOCTYPES:
+		fields = AMOUNT_FIELDS.get(doctype)
+		if not fields:
+			continue
+		table = frappe.qb.DocType(doctype)
+		row = (
+			frappe.qb.from_(table)
+			.select(*[Sum(table[f]).as_(key) for key, f in fields.items()])
+			.where(table[org_field] == organization)
+			.run(as_dict=True)
+		)
+		after = {key: flt((row[0] if row else {}).get(key)) for key in fields}
+
+		# The main amount is stored in deleted_amount (NWP contribution for
+		# claims), the claim bill in deleted_bill_amount.
+		deleted_row = (
+			frappe.qb.from_(log)
+			.select(
+				Sum(log.deleted_amount).as_("amount"),
+				Sum(log.deleted_bill_amount).as_("bill"),
+				Count(log.name).as_("rows"),
+				Sum(log.amounts_recorded).as_("known"),
+			)
+			.where((log.organization == organization) & (log.reference_doctype == doctype))
+			.run(as_dict=True)
+		)
+		d = deleted_row[0] if deleted_row else {}
+		main_key = "nwp" if "nwp" in fields else "amount"
+		deleted = {key: 0.0 for key in fields}
+		deleted[main_key] = flt(d.get("amount"))
+		if "bill" in fields:
+			deleted["bill"] = flt(d.get("bill"))
+		out[label] = {
+			"after": after,
+			"deleted": deleted,
+			"before": {key: after[key] + deleted[key] for key in fields},
+			"unknown": cint(d.get("rows")) - cint(d.get("known")),
+		}
+	return out
+
+
 @frappe.whitelist()
 def get_page_context():
 	"""Central never pushes to itself, so pushed_to_central stays 0 on
@@ -44,7 +106,18 @@ def get_page_context():
 	default) would show everything stuck as "Pending" forever there. The
 	one site flagged as central instead gets the inbound view: how much
 	has been received, broken down by partner organization."""
-	return {"is_central": bool(frappe.db.get_single_value("Org Sync Settings", "is_central_site"))}
+	values = frappe.db.get_singles_dict("Org Sync Settings")
+	return {
+		# Singles come back as strings ("0"/"1"), so cint, never bool().
+		"is_central": bool(cint(values.get("is_central_site"))),
+		# Plain facts for the page's status banner — never the URL or keys
+		# themselves, only whether a URL has been filled in.
+		"sync_enabled": bool(cint(values.get("enable_sync"))),
+		"sync_frequency": values.get("sync_frequency") or "",
+		"sync_time": str(values.get("sync_time") or "")[:5],
+		"has_central_url": bool((values.get("central_url") or "").strip()),
+		"poll_interval_minutes": cint(values.get("poll_interval_minutes")),
+	}
 
 
 @frappe.whitelist()
@@ -115,11 +188,49 @@ def get_central_records(filters=None):
 	return rows[:MAX_ROWS]
 
 
+READY_REASON = "Ready — will be sent at the next scheduled sync"
+AWAITING_REASON = {
+	"Patient Claim Form": "Not approved yet — claims are sent only after approval",
+	"Patient Registration": "No approved claim yet — a registration is sent together with its first approved claim",
+}
+
+
+def _approved_prids():
+	"""Registrations the push job will pick up: those with an approved
+	claim. The push only sends a registration alongside such a claim."""
+	return {
+		p
+		for p in frappe.get_all("Patient Claim Form", filters={"approval_status": "Approved"}, pluck="prid")
+		if p
+	}
+
+
+def _waiting_group(doctype, row, approved_prids):
+	"""'ready' if the next sync will send this (not yet sent, no error)
+	record, 'awaiting' if it is held back until a claim is approved —
+	the same rules the push job itself applies."""
+	if doctype == "Patient Claim Form":
+		return "ready" if row.get("approval_status") == "Approved" else "awaiting"
+	if doctype == "Patient Registration":
+		return "ready" if row.get("name") in approved_prids else "awaiting"
+	return "ready"
+
+
+def _reason(doctype, row, approved_prids):
+	"""Why a record has not been sent: its own push error if it failed,
+	otherwise whether it is ready or held back (and by what)."""
+	if row.get("central_push_error"):
+		return row["central_push_error"][:500]
+	if _waiting_group(doctype, row, approved_prids) == "ready":
+		return READY_REASON
+	return AWAITING_REASON.get(doctype, READY_REASON)
+
+
 @frappe.whitelist()
 def get_status(filters=None):
 	"""Org-side: every individual record of this site's own data, its
 	status, and — for anything not Sent — why, using the same
-	status_detail_reason logic as the pending/failed drill-downs elsewhere
+	_reason logic as the pending/failed drill-downs elsewhere
 	on this page, so there's never a record shown as Pending/Failed with
 	no explanation attached. An optional reference_doctype filter narrows
 	this to exactly one record type (used by the per-card drill-down);
@@ -140,12 +251,21 @@ def get_status(filters=None):
 		fields = ["name", "pushed_to_central", "central_push_error", "central_pushed_at", "modified"]
 		if doctype == "Patient Claim Form":
 			fields.append("approval_status")
+		# Filter by status in the query itself, so the MAX_ROWS cap applies
+		# to matching records only (filtering afterwards could drop them).
+		status_filters = {
+			"Sent": [["pushed_to_central", "=", 1]],
+			"Failed": [["pushed_to_central", "=", 0], ["central_push_error", "is", "set"]],
+			"Pending": [["pushed_to_central", "=", 0], ["central_push_error", "is", "not set"]],
+		}.get(status, [])
 		docs = frappe.get_all(
 			doctype,
+			filters=status_filters,
 			fields=fields,
 			order_by="modified desc",
 			limit_page_length=MAX_ROWS,
 		)
+		approved = _approved_prids() if doctype == "Patient Registration" else set()
 		for d in docs:
 			if d.pushed_to_central:
 				row_status = "Sent"
@@ -177,7 +297,7 @@ def get_status(filters=None):
 					"type": label,
 					"status": row_status,
 					"error": d.central_push_error,
-					"reason": "" if row_status == "Sent" else status_detail_reason(doctype, d),
+					"reason": "" if row_status == "Sent" else _reason(doctype, d, approved),
 					"pushed_at": d.central_pushed_at,
 					"modified": d.modified,
 				}
@@ -193,6 +313,7 @@ def get_summary():
 	actually gone to central, broken down by status and by month, so an
 	organization can sense the scale without counting rows themselves."""
 	counts = {}
+	approved = _approved_prids()
 	for doctype, label, _org_field, _hospital_field, group in DOCTYPES:
 		total = frappe.db.count(doctype)
 		sent = frappe.db.count(doctype, {"pushed_to_central": 1})
@@ -200,11 +321,23 @@ def get_summary():
 		this_month = frappe.db.count(
 			doctype, {"pushed_to_central": 1, "central_pushed_at": [">=", get_first_day(now_datetime())]}
 		)
+		pending = total - sent - failed
+		# Waiting = ready (the next sync sends it) + awaiting (held back
+		# until a claim is approved), using the push job's own rules.
+		waiting = {"pushed_to_central": 0, "central_push_error": ["is", "not set"]}
+		if doctype == "Patient Claim Form":
+			ready = frappe.db.count(doctype, {**waiting, "approval_status": "Approved"})
+		elif doctype == "Patient Registration":
+			ready = frappe.db.count(doctype, {**waiting, "name": ["in", list(approved)]}) if approved else 0
+		else:
+			ready = pending
 		counts[label] = {
 			"total": total,
 			"sent": sent,
 			"failed": failed,
-			"pending": total - sent - failed,
+			"pending": pending,
+			"ready": ready,
+			"awaiting": pending - ready,
 			"this_month": this_month,
 			"group": group,
 		}
@@ -233,7 +366,7 @@ def get_deletions(filters=None):
 
 	rows = frappe.get_all(
 		"Org Sync Deletion",
-		fields=["reference_doctype", "record_name", "sent_to_central", "central_delete_error", "creation"],
+		fields=["reference_doctype", "record_name", "sent_to_central", "central_delete_error", "creation", "owner"],
 		order_by="creation desc",
 		limit_page_length=MAX_ROWS,
 	)
@@ -254,36 +387,55 @@ def get_deletions(filters=None):
 				"status": row_status,
 				"error": d.central_delete_error,
 				"deleted_on": d.creation,
+				# The deletion row is created by whoever deleted the record.
+				"deleted_by": frappe.utils.get_fullname(d.owner),
 			}
 		)
 	return out
 
 
 @frappe.whitelist()
-def get_pending_failed_detail(reference_doctype, status):
+def get_pending_failed_detail(reference_doctype: str, status: str, waiting: str | None = None):
 	"""Org-side popup drill-down: which specific records (of this site's
 	own data) are Pending or Failed, and why — live, straight from the
 	real doctype, since this is the organization's own data, not a
-	snapshot someone has to report."""
-	if reference_doctype not in STATUS_DOCTYPES:
+	snapshot someone has to report. For Pending, `waiting` narrows it to
+	"ready" (the next sync sends it) or "awaiting" (held for approval)."""
+	if reference_doctype not in STATUS_DOCTYPES or status not in ("Pending", "Failed"):
 		return []
 	fields = ["name", "central_push_error"]
 	if reference_doctype == "Patient Claim Form":
 		fields.append("approval_status")
+
+	filters = [["pushed_to_central", "=", 0], ["central_push_error", "is", "set" if status == "Failed" else "not set"]]
+	approved = _approved_prids() if reference_doctype == "Patient Registration" else set()
+	if status == "Pending" and waiting in ("ready", "awaiting"):
+		if reference_doctype == "Patient Claim Form":
+			filters.append(["approval_status", "=" if waiting == "ready" else "!=", "Approved"])
+		elif reference_doctype == "Patient Registration":
+			if approved:
+				filters.append(["name", "in" if waiting == "ready" else "not in", list(approved)])
+			elif waiting == "ready":
+				return []
+		elif waiting == "awaiting":
+			return []
+
 	rows = frappe.get_all(
 		reference_doctype,
-		filters={"pushed_to_central": 0},
+		filters=filters,
 		fields=fields,
 		order_by="modified desc",
-		limit_page_length=500,
+		limit_page_length=MAX_ROWS,
 	)
-	out = []
-	for row in rows:
-		row_status = "Failed" if row.get("central_push_error") else "Pending"
-		if row_status != status:
-			continue
-		out.append({"record": row.name, "status": row_status, "reason": status_detail_reason(reference_doctype, row)})
-	return out
+	return [
+		{
+			"record": row.name,
+			"status": status,
+			"waiting": "" if status == "Failed" else _waiting_group(reference_doctype, row, approved),
+			"reason": _reason(reference_doctype, row, approved),
+		}
+		for row in rows
+	]
 
 
 @frappe.whitelist()
@@ -312,7 +464,7 @@ def get_central_deletions(filters=None):
 	rows = frappe.get_all(
 		"Central Sync Deletion Log",
 		filters=doc_filters,
-		fields=["reference_doctype", "organization", "record_name", "deleted_at"],
+		fields=["reference_doctype", "organization", "record_name", "deleted_at", "deleted_by"],
 		order_by="deleted_at desc",
 		limit_page_length=MAX_ROWS,
 	)
@@ -322,33 +474,35 @@ def get_central_deletions(filters=None):
 			"type": STATUS_TYPE_LABEL.get(d.reference_doctype, d.reference_doctype),
 			"organization": d.organization,
 			"deleted_at": d.deleted_at,
+			"deleted_by": d.deleted_by or "",
 		}
 		for d in rows
 	]
 
 
-def _reason_rollup(organization, reference_doctype):
-	"""A short 'N× reason' summary line for the Organization-Reported
-	Status table — the full per-record list (every reason, not just the
-	most common ones) is still available via get_org_status_detail for
-	the popup drill-down."""
-	rows = frappe.get_all(
-		"Org Sync Status Detail",
-		filters={"organization": organization, "reference_doctype": reference_doctype},
-		fields=["reason"],
+def _reason_rollups(organization=None):
+	"""A short 'N× reason' line per (organization, doctype) for the partner
+	organization view — the most common reason plus how many others. One
+	GROUP BY query for every organization at once (not one query per row),
+	so the page stays quick with hundreds of organizations. The full
+	per-record list is still available via get_org_status_detail."""
+	table = frappe.qb.DocType("Org Sync Status Detail")
+	query = (
+		frappe.qb.from_(table)
+		.select(table.organization, table.reference_doctype, table.reason, Count("*").as_("n"))
+		.groupby(table.organization, table.reference_doctype, table.reason)
 	)
-	if not rows:
-		return ""
-	counts = {}
-	for r in rows:
-		reason = r.reason or "No reason given"
-		counts[reason] = counts.get(reason, 0) + 1
-	# Only the single most common reason — the table row needs to stay one
-	# line; the full breakdown (every reason, not just the top one) is
-	# still available via get_org_status_detail for the popup drill-down.
-	top_reason, top_count = max(counts.items(), key=lambda kv: kv[1])
-	suffix = f" (+{len(counts) - 1} more)" if len(counts) > 1 else ""
-	return f"{top_count}× {top_reason}{suffix}"
+	if organization:
+		query = query.where(table.organization == organization)
+	grouped = {}
+	for r in query.run(as_dict=True):
+		grouped.setdefault((r.organization, r.reference_doctype), []).append((r.reason or "No reason given", r.n))
+	out = {}
+	for key, reasons in grouped.items():
+		top_reason, top_count = max(reasons, key=lambda kv: kv[1])
+		suffix = f" (+{len(reasons) - 1} more)" if len(reasons) > 1 else ""
+		out[key] = f"{top_count}× {top_reason}{suffix}"
+	return out
 
 
 @frappe.whitelist()
@@ -385,6 +539,7 @@ def get_org_status_summary(filters=None):
 		)
 	}
 
+	reasons = _reason_rollups(organization)
 	return [
 		{
 			"organization": r.organization,
@@ -396,7 +551,7 @@ def get_org_status_summary(filters=None):
 			"failed": r.failed,
 			"deleted": deletion_counts.get((r.organization, r.reference_doctype), 0),
 			"reported_at": r.reported_at,
-			"reason": _reason_rollup(r.organization, r.reference_doctype),
+			"reason": reasons.get((r.organization, r.reference_doctype), ""),
 		}
 		for r in rows
 	]
@@ -418,12 +573,82 @@ def get_org_status_detail(organization, reference_doctype, status):
 	return [{"record": r.record_name, "status": r.status, "reason": r.reason} for r in rows]
 
 
+FAILED_LINE = re.compile(
+	r"(Patient Registration|Patient Claim Form|Network Hospital Budget|Budget Disbursement) (.+?): (delete )?FAILED"
+)
+MORE_FAILED = re.compile(r"\.\.\.and (\d+) more")
+
+
+@frappe.whitelist(methods=["GET"])
+def get_run_records(run: str) -> dict:
+	"""Org-side drill-down for one sync run: which records it sent (and
+	exactly when), and which failed. An Org Sync Log row is written when a
+	run FINISHES, so a run sent everything whose central_pushed_at falls
+	after the previous run finished and up to this one. A record sent again
+	later only shows its latest send time. Failures come from the run's own
+	summary (it names up to 20), joined to each record's current reason."""
+	log = frappe.db.get_value("Org Sync Log", run, ["run_at", "summary"], as_dict=True)
+	if not log:
+		frappe.throw(frappe._("Sync run not found"), frappe.DoesNotExistError)
+	previous = frappe.db.get_value(
+		"Org Sync Log", {"run_at": ["<", log.run_at]}, "run_at", order_by="run_at desc"
+	)
+
+	sent = []
+	for doctype, label, _org_field, _hospital_field, _group in DOCTYPES:
+		filters = [["pushed_to_central", "=", 1], ["central_pushed_at", "<=", log.run_at]]
+		if previous:
+			filters.append(["central_pushed_at", ">", previous])
+		for d in frappe.get_all(
+			doctype,
+			filters=filters,
+			fields=["name", "central_pushed_at"],
+			order_by="central_pushed_at desc",
+			limit_page_length=MAX_ROWS,
+		):
+			sent.append(
+				{"record": d.name, "doctype": doctype, "type": label, "status": "Sent", "synced_at": d.central_pushed_at}
+			)
+
+	failed = []
+	for doctype, name, is_delete in FAILED_LINE.findall(log.summary or ""):
+		label = STATUS_TYPE_LABEL.get(doctype, doctype)
+		if is_delete:
+			reason = frappe.db.get_value(
+				"Org Sync Deletion", {"reference_doctype": doctype, "record_name": name}, "central_delete_error"
+			)
+			failed.append({"record": name, "doctype": "", "type": f"{label} (deletion)", "status": "Failed", "reason": reason or ""})
+			continue
+		current = frappe.db.get_value(doctype, name, ["pushed_to_central", "central_push_error"], as_dict=True)
+		failed.append(
+			{
+				"record": name,
+				"doctype": doctype if current else "",
+				"type": label,
+				# What happened in this run, plus where the record stands now.
+				"status": "Failed",
+				"now": "Sent since" if current and current.pushed_to_central else ("Deleted" if not current else "Still failing"),
+				"reason": (current or {}).get("central_push_error") or "",
+			}
+		)
+	more = MORE_FAILED.search(log.summary or "")
+
+	sent.sort(key=lambda r: str(r["synced_at"]), reverse=True)
+	return {
+		"run_at": log.run_at,
+		"window_start": previous,
+		"sent": sent[:MAX_ROWS],
+		"failed": failed,
+		"more_failed": cint(more.group(1)) if more else 0,
+	}
+
+
 @frappe.whitelist()
 def get_recent_runs():
 	return frappe.get_all(
 		"Org Sync Log",
 		fields=[
-			"run_at", "status", "registrations_pushed", "claims_pushed",
+			"name", "run_at", "status", "registrations_pushed", "claims_pushed",
 			"budgets_pushed", "disbursements_pushed", "failed_count", "summary",
 		],
 		order_by="run_at desc",

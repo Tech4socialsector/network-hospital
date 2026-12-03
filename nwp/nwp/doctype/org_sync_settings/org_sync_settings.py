@@ -520,7 +520,9 @@ def _push_deletions(settings, notify_user, done_steps, total_steps):
 	data, so a deletion would silently leave a stale copy on central
 	forever with nothing to ever clean it up."""
 	pending = frappe.get_all(
-		"Org Sync Deletion", filters={"sent_to_central": 0}, fields=["name", "reference_doctype", "record_name"]
+		"Org Sync Deletion",
+		filters={"sent_to_central": 0},
+		fields=["name", "reference_doctype", "record_name", "owner"],
 	)
 	url = settings.central_url.rstrip("/") + f"/api/method/{DELETE_RECORD_METHOD}"
 	sent = 0
@@ -534,7 +536,13 @@ def _push_deletions(settings, notify_user, done_steps, total_steps):
 		try:
 			response = requests.post(
 				url,
-				data={"doctype": d.reference_doctype, "source_name": d.record_name},
+				# The Org Sync Deletion row is created by the user who deleted
+				# the record (in its on_trash hook), so its owner is who deleted it.
+				data={
+					"doctype": d.reference_doctype,
+					"source_name": d.record_name,
+					"deleted_by": frappe.utils.get_fullname(d.owner),
+				},
 				headers={**_auth_headers(settings), "Connection": "close"},
 				timeout=30,
 			)

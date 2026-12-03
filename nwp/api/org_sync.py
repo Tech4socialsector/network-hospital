@@ -436,8 +436,17 @@ def receive_record(doctype, source_name, data, files=None, source_prid=None):
 	return {"ok": True, "name": name}
 
 
+# doctype -> (main amount field, bill field) saved on Central Sync Deletion
+# Log when central deletes its copy. Registrations carry no amount.
+DELETED_AMOUNT_FIELDS = {
+	"Patient Claim Form": ("apf_contribution", "total_actual_final_bill_in_rs"),
+	"Network Hospital Budget": ("total_budget", None),
+	"Budget Disbursement": ("disbursed_amount", None),
+}
+
+
 @frappe.whitelist(methods=["POST"])
-def delete_record(doctype, source_name):
+def delete_record(doctype: str, source_name: str, deleted_by: str | None = None):
 	"""The other half of keeping central in sync with deletions — a record
 	removed on the organization's own site after it already reached central
 	would otherwise leave a stale copy here forever, since this sync only
@@ -453,6 +462,11 @@ def delete_record(doctype, source_name):
 	source_org = _source_org()
 	name = frappe.db.get_value(doctype, {"source_org": source_org, "source_name": source_name})
 	if name:
+		# Keep the money side of what is removed, read from central's own
+		# copy just before deleting it — so "before / after deleting" totals
+		# stay possible on Central Sync Status once the record is gone.
+		amount_field, bill_field = DELETED_AMOUNT_FIELDS.get(doctype, (None, None))
+		amounts = frappe.db.get_value(doctype, name, [f for f in (amount_field, bill_field) if f], as_dict=True) or {}
 		frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
 		# Central had no visibility at all into deletions before this —
 		# logged purely so a central user can SEE what was removed and by
@@ -464,6 +478,13 @@ def delete_record(doctype, source_name):
 				"organization": source_org,
 				"record_name": source_name,
 				"deleted_at": frappe.utils.now_datetime(),
+				# Who deleted it on the organization's own site — optional, so
+				# an organization still on older code (which doesn't send it)
+				# keeps working; Frappe drops unknown arguments the other way.
+				"deleted_by": (deleted_by or "")[:140],
+				"deleted_amount": amounts.get(amount_field) if amount_field else None,
+				"deleted_bill_amount": amounts.get(bill_field) if bill_field else None,
+				"amounts_recorded": 1,
 			}
 		).insert(ignore_permissions=True)
 

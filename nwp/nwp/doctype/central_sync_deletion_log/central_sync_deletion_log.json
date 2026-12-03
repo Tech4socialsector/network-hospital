@@ -9,7 +9,11 @@
   "organization",
   "record_name",
   "column_break_csdl",
-  "deleted_at"
+  "deleted_at",
+  "deleted_by",
+  "deleted_bill_amount",
+  "deleted_amount",
+  "amounts_recorded"
  ],
  "fields": [
   {
@@ -50,11 +54,41 @@
    "in_list_view": 1,
    "label": "Deleted At",
    "read_only": 1
+  },
+  {
+   "description": "Who deleted the record on the organization's own site, as that site reported it. Empty for deletions sent before this was tracked.",
+   "fieldname": "deleted_by",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Deleted By",
+   "read_only": 1
+  },
+  {
+   "description": "Claims only: the claim's total bill, read from central's copy just before it was deleted. Empty for deletions logged before this was tracked.",
+   "fieldname": "deleted_bill_amount",
+   "fieldtype": "Currency",
+   "label": "Deleted Bill Amount",
+   "read_only": 1
+  },
+  {
+   "description": "The record's main amount, read from central's copy just before it was deleted: NWP contribution (claims), total budget (budgets) or disbursed amount (disbursements). Empty for older deletions.",
+   "fieldname": "deleted_amount",
+   "fieldtype": "Currency",
+   "label": "Deleted Amount",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Set when the amounts above were read from central's copy at deletion time. Older deletions (logged before amounts were tracked) have this off.",
+   "fieldname": "amounts_recorded",
+   "fieldtype": "Check",
+   "label": "Amounts Recorded",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-26 00:00:00.000000",
+ "modified": "2026-12-03 00:40:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Central Sync Deletion Log",
