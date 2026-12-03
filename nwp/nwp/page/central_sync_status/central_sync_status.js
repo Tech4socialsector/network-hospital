@@ -37,7 +37,7 @@ const QUALITY_METHOD = 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.';
 const QUALITY_CHECKS = [
 	{ key: 'Too Many Subsidies', label: 'Same patient claimed too many times', question: 'More than 5 approved claims for one patient at the same hospital', icon: 'building', tone: 'danger' },
 	{ key: 'Duplicate Invoice Number', label: 'Same bill used twice', question: 'One invoice number used on more than one claim', icon: 'list', tone: 'warn' },
-	{ key: 'Same Patient Same Visit', label: 'Same visit claimed twice', question: 'One patient claimed more than once for the same visit date', icon: 'calendar', tone: 'warn' },
+	{ key: 'Same Patient Same Visit', label: 'Same visit claimed twice', question: 'Same patient, same visit date, more than one claim — and NWP pays, or the same bill amount repeats', icon: 'calendar', tone: 'warn' },
 	{ key: 'Approved Missing Document', label: 'Approved without documents', question: 'Claim approved but the prescription or final bill is missing', icon: 'alert', tone: 'danger' },
 ]
 
@@ -878,7 +878,7 @@ class CentralSyncStatus {
 
 		// --- Data quality tab: kept deliberately simple. One answer at the
 		// top (is anything suspicious?), four plain checks, one list.
-		this.qf = { check: '', status: 'Open', page: 0, hospital: '' };
+		this.qf = { check: '', status: 'Open', page: 0, hospital: '', open: '' };
 		this.quality = this.block('Is there any suspicious claim?', '', this.$tab_quality);
 		this.flags_block = this.block('Hospitals with suspicious claims', '', this.$tab_quality);
 		this.page.add_menu_item(__('Export Suspicious Claims (CSV)'), () => this.export_flags());
@@ -1002,6 +1002,7 @@ class CentralSyncStatus {
 	}
 
 	set_flag_filter(changes) {
+		if ('hospital' in changes && !('open' in changes)) changes = { ...changes, open: '' };
 		Object.assign(this.qf, changes, { page: 0 });
 		this.render_quality();
 		this.render_flags();
@@ -1019,17 +1020,15 @@ class CentralSyncStatus {
 		);
 	}
 
-	// One plain list: which hospital, what looks wrong, which claim, and
-	// what you decided. Only "Needs checking" by default.
+	// One hospital's claims, grouped by problem: one heading per check
+	// (with its count); click a heading to open its claims. Only "Needs
+	// checking" by default.
 	render_flags() {
 		if (this.quality_denied || !this.flags_block) return;
 		if (!this.qf.hospital) return this.render_flag_hospitals();
 		const PAGE = 25;
 		const q = this.qf;
 		const rows = this.filtered_flags();
-		const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-		q.page = Math.min(q.page, pages - 1);
-		const visible = rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
 		const check = QUALITY_CHECKS.find((c) => c.key === q.check);
 		const reviewed = (this.flag_rows || []).filter((r) => r.status !== 'Open').length;
 		this.flags_block.$block.find('h3').text(`Claims to check at ${q.hospital}${check ? ` — ${check.label}` : ''} (${fmt(rows.length)})`);
@@ -1037,7 +1036,39 @@ class CentralSyncStatus {
 			const list = (r.claims_involved || '').split(',').map((c) => c.trim()).filter(Boolean);
 			return list.map((c) => record_link('Patient Claim Form', c)).join(', ');
 		};
-		const label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const groups = QUALITY_CHECKS.map((c) => ({ ...c, rows: rows.filter((r) => r.check_type === c.key) })).filter((g) => g.rows.length);
+		// Which group is open: the one picked from the cards above, the one
+		// clicked here, or the only one there is.
+		const open_key = q.check || q.open || (groups.length === 1 ? groups[0].key : '');
+		const table = (g) => {
+			const pages = Math.max(1, Math.ceil(g.rows.length / PAGE));
+			q.page = Math.min(q.page, pages - 1);
+			const visible = g.rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
+			return `<table class="css-table css-dq-table">
+					<colgroup><col style="width:48%"><col style="width:28%"><col style="width:24%"></colgroup>
+					<thead><tr><th>Details</th><th>Claim</th><th>Your decision</th></tr></thead>
+					<tbody>${visible
+						.map(
+							(r) => `<tr>
+						<td class="css-dq-sub">${esc(r.detail || '')}</td>
+						<td class="css-dq-claims">${claims(r) || '—'}</td>
+						<td><select class="form-control input-xs css-flag-set css-flag-${esc(String(r.status || '').toLowerCase())}" data-name="${esc(r.name)}" aria-label="Your decision">
+							${['Open', 'Resolved', 'Ignored'].map((st) => `<option value="${st}" ${r.status === st ? 'selected' : ''}>${FLAG_STATUS[st]}</option>`).join('')}
+						</select></td>
+					</tr>`
+						)
+						.join('')}</tbody>
+				</table>
+				${
+					pages > 1
+						? `<div class="css-list-pager">
+							<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${q.page === 0 ? 'disabled' : ''}>Previous</button>
+							<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(Math.min((q.page + 1) * PAGE, g.rows.length))} of ${fmt(g.rows.length)}</span>
+							<button type="button" class="btn btn-default btn-xs" data-dir="1" ${q.page >= pages - 1 ? 'disabled' : ''}>Next</button>
+						</div>`
+						: ''
+				}`;
+		};
 		this.flags_block.$body.html(`
 			<div class="css-dq-bar">
 				<button type="button" class="btn btn-default btn-xs css-dq-back">← All hospitals</button>
@@ -1045,37 +1076,33 @@ class CentralSyncStatus {
 				<label class="css-dq-toggle"><input type="checkbox" class="css-dq-show-reviewed" ${q.status ? '' : 'checked'}> Also show claims already checked (${fmt(reviewed)})</label>
 			</div>
 			${
-				rows.length
-					? `<table class="css-table css-dq-table">
-						<colgroup><col style="width:48%"><col style="width:28%"><col style="width:24%"></colgroup>
-						<thead><tr><th>What looks wrong</th><th>Claim</th><th>Your decision</th></tr></thead>
-						<tbody>${visible
-							.map(
-								(r) => `<tr>
-							<td><div class="css-dq-what">${esc(label(r.check_type))}</div><div class="css-muted css-dq-sub">${esc(r.detail || '')}</div></td>
-							<td class="css-dq-claims">${claims(r) || '—'}</td>
-							<td><select class="form-control input-xs css-flag-set css-flag-${esc(String(r.status || '').toLowerCase())}" data-name="${esc(r.name)}" aria-label="Your decision">
-								${['Open', 'Resolved', 'Ignored'].map((st) => `<option value="${st}" ${r.status === st ? 'selected' : ''}>${FLAG_STATUS[st]}</option>`).join('')}
-							</select></td>
-						</tr>`
-							)
-							.join('')}</tbody>
-					</table>
-					${
-						pages > 1
-							? `<div class="css-list-pager">
-								<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${q.page === 0 ? 'disabled' : ''}>Previous</button>
-								<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(Math.min((q.page + 1) * PAGE, rows.length))} of ${fmt(rows.length)}</span>
-								<button type="button" class="btn btn-default btn-xs" data-dir="1" ${q.page >= pages - 1 ? 'disabled' : ''}>Next</button>
-							</div>`
-							: ''
-					}`
+				groups.length
+					? groups
+							.map((g) => {
+								const is_open = g.key === open_key;
+								return `<div class="css-dq-group ${is_open ? 'open' : ''}">
+								<button type="button" class="css-dq-group-head" data-check="${esc(g.key)}" aria-expanded="${is_open}">
+									<span class="css-dq-group-arrow" aria-hidden="true">${is_open ? '▾' : '▸'}</span>
+									<span class="css-dq-group-text"><strong>${esc(g.label)}</strong><span class="css-muted">${esc(g.question)}</span></span>
+									<span class="css-dq-group-count">${fmt(g.rows.length)}</span>
+								</button>
+								${is_open ? `<div class="css-dq-group-body">${table(g)}</div>` : ''}
+							</div>`;
+							})
+							.join('')
 					: `<div class="css-empty">${icon('check')}<div>${q.status ? 'Nothing left to check.' : 'No suspicious claims.'}</div></div>`
 			}`);
 		const $b = this.flags_block.$body;
 		$b.find('.css-dq-clear').on('click', () => this.set_flag_filter({ check: '' }));
-		$b.find('.css-dq-back').on('click', () => this.set_flag_filter({ hospital: '' }));
+		$b.find('.css-dq-back').on('click', () => this.set_flag_filter({ hospital: '', open: '' }));
 		$b.find('.css-dq-show-reviewed').on('change', (e) => this.set_flag_filter({ status: e.target.checked ? '' : 'Open' }));
+		$b.find('.css-dq-group-head').on('click', (e) => {
+			const key = $(e.currentTarget).data('check');
+			if (q.check) return; // a card above picked this check; keep it open
+			q.open = key === open_key ? 'none' : key;
+			q.page = 0;
+			this.render_flags();
+		});
 		$b.find('.css-list-pager .btn').on('click', (e) => {
 			q.page += Number($(e.currentTarget).data('dir'));
 			this.render_flags();
@@ -1791,6 +1818,16 @@ class CentralSyncStatus {
 .css-dq-toggle{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;font-weight:500;color:var(--text-muted);cursor:pointer;}
 .css-dq-toggle input{margin:0;}
 .css-dq-table{table-layout:fixed;}
+.css-dq-group{border:1px solid var(--border-color);border-radius:10px;margin:0 16px 10px;overflow:hidden;}
+.css-dq-group.open{border-color:#90c2f5;}
+.css-dq-group-head{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;background:var(--fg-color);border:0;text-align:left;font:inherit;color:inherit;cursor:pointer;}
+.css-dq-group-head:hover{background:#f3f8fe;}
+.css-dq-group.open .css-dq-group-head{background:#f3f8fe;border-bottom:1px solid var(--border-color);}
+.css-dq-group-arrow{width:14px;color:var(--text-muted);}
+.css-dq-group-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;font-size:13px;}
+.css-dq-group-text .css-muted{font-size:12px;}
+.css-dq-group-count{font-size:13px;font-weight:700;color:#b54708;background:#fdf3e1;border-radius:999px;padding:2px 10px;}
+.css-dq-group-body .css-dq-table{margin:0;}
 .css-dq-table td{vertical-align:top;}
 .css-dq-org,.css-dq-what{font-weight:600;}
 .css-dq-sub{font-size:12px;margin-top:2px;line-height:1.45;}

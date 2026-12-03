@@ -107,32 +107,58 @@ def _detect_duplicate_invoice_number():
 
 
 def _detect_same_patient_same_visit():
-	"""Same Patient ID, same hospital, same Date of Visit, but more than one
-	claim — a genuine single visit shouldn't need splitting into several
-	separate claims."""
+	"""Same Patient ID, same hospital, same Date of Visit, more than one
+	claim — but only when it is a real risk: NWP pays something on them, or
+	two of them carry the exact same bill amount (a likely double entry).
+	Hospitals routinely bill one visit in parts (consultation, medicines,
+	lab) with no NWP share; those are normal and not flagged."""
 	rows = frappe.db.sql(
 		"""
 		SELECT MAX(organization) AS organization, organization_copy AS hospital, patient_id, date_of_visit,
-		       COUNT(*) AS cnt, GROUP_CONCAT(name ORDER BY name SEPARATOR ', ') AS claim_names
+		       COUNT(*) AS cnt, GROUP_CONCAT(name ORDER BY name SEPARATOR ', ') AS claim_names,
+		       SUM(IFNULL(apf_contribution, 0)) AS nwp,
+		       COUNT(DISTINCT IFNULL(total_actual_final_bill_in_rs, 0)) AS distinct_amounts
 		FROM `tabPatient Claim Form`
 		WHERE patient_id IS NOT NULL AND patient_id != ''
 		  AND organization_copy IS NOT NULL AND organization_copy != ''
 		  AND date_of_visit IS NOT NULL
 		GROUP BY organization_copy, patient_id, date_of_visit
 		HAVING COUNT(*) > 1
+		   AND (SUM(IFNULL(apf_contribution, 0)) > 0
+		        OR COUNT(DISTINCT IFNULL(total_actual_final_bill_in_rs, 0)) < COUNT(*))
 		""",
 		as_dict=True,
 	)
+	seen = set()
 	for r in rows:
+		reasons = []
+		if r.distinct_amounts < r.cnt:
+			reasons.append("same bill amount repeated")
+		if r.nwp:
+			reasons.append(f"NWP share ₹{int(r.nwp):,}")
+		match_key = f"{r.patient_id}__{r.date_of_visit}"
+		seen.add((r.hospital, match_key))
 		_upsert_flag(
 			"Same Patient Same Visit",
 			r.organization,
 			r.hospital,
-			f"{r.cnt} separate claims for the same patient's {r.date_of_visit} visit",
+			f"{r.cnt} claims for the same patient's {r.date_of_visit} visit — " + ", ".join(reasons),
 			r.claim_names,
-			match_key=f"{r.patient_id}__{r.date_of_visit}",
+			match_key=match_key,
 			patient_id=r.patient_id,
 		)
+	_clear_stale_open_flags("Same Patient Same Visit", seen)
+
+
+def _clear_stale_open_flags(check_type, seen):
+	"""Removes flags still waiting for a decision whose problem no longer
+	matches the check (data fixed, or the rule got stricter). Flags a person
+	already decided on are kept as a record."""
+	for f in frappe.get_all(
+		"Claim Quality Flag", filters={"check_type": check_type, "status": "Open"}, fields=["name", "hospital", "match_key"]
+	):
+		if (f.hospital, f.match_key) not in seen:
+			frappe.delete_doc("Claim Quality Flag", f.name, ignore_permissions=True, force=True)
 
 
 def _detect_approved_missing_document():
