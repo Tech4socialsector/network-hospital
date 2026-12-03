@@ -464,7 +464,8 @@ def get_central_deletions(filters=None):
 	rows = frappe.get_all(
 		"Central Sync Deletion Log",
 		filters=doc_filters,
-		fields=["reference_doctype", "organization", "record_name", "deleted_at", "deleted_by"],
+		fields=["reference_doctype", "organization", "record_name", "deleted_at", "deleted_by",
+			"deleted_amount", "deleted_bill_amount", "amounts_recorded"],
 		order_by="deleted_at desc",
 		limit_page_length=MAX_ROWS,
 	)
@@ -475,6 +476,9 @@ def get_central_deletions(filters=None):
 			"organization": d.organization,
 			"deleted_at": d.deleted_at,
 			"deleted_by": d.deleted_by or "",
+			# None when the deletion was logged before amounts were saved.
+			"amount": flt(d.deleted_amount) if d.amounts_recorded else None,
+			"bill": flt(d.deleted_bill_amount) if d.amounts_recorded else None,
 		}
 		for d in rows
 	]

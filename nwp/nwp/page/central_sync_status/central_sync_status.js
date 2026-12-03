@@ -1226,7 +1226,6 @@ class CentralSyncStatus {
 		const rows = this.org_matrix_rows();
 		const attention = rows.filter((o) => o.g.failed).length;
 		const failed = rows.reduce((n, o) => n + o.g.failed, 0);
-		const stale = rows.filter((o) => o.stale).length;
 		const waiting = rows.reduce((n, o) => n + o.g.pending, 0);
 		const received = (key) => TYPE_LABELS.reduce((n, l) => n + ((this.received[l] || {})[key] || 0), 0);
 		const show = (filter) => () => {
@@ -1235,40 +1234,36 @@ class CentralSyncStatus {
 			this.render_orgs();
 			this.orgs.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
 		};
+		// Every problem card counts hospitals (the same cards listed below);
+		// the line underneath says how many records that means. Clicking a
+		// card shows just those hospitals.
+		const waiting_orgs = rows.filter((o) => o.g.pending).length;
+		const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
 		this.render_stats(this.$stats, [
 			{
 				key: 'attention',
-				label: 'Need attention',
+				label: 'Hospitals with failed records',
 				icon: 'alert',
 				value: attention,
-				note: attention ? `${fmt(failed)} failed records` : 'No failures reported',
+				note: attention ? `${plural(failed, 'record', 'records')} could not be sent` : 'Nothing failed',
 				tone: attention ? 'danger' : 'ok',
 				action: attention ? show('attention') : null,
 			},
 			{
-				key: 'stale',
-				label: 'Stopped reporting',
-				icon: 'clock',
-				value: stale,
-				note: 'No report for 2+ days',
-				tone: stale ? 'warn' : 'ok',
-				action: stale ? show('stale') : null,
-			},
-			{
 				key: 'waiting',
-				label: 'Waiting at organizations',
+				label: 'Hospitals with records waiting',
 				icon: 'sync',
-				value: waiting,
-				note: `At ${fmt(rows.filter((o) => o.g.pending).length)} organizations`,
-				tone: 'info',
-				action: waiting ? show('waiting') : null,
+				value: waiting_orgs,
+				note: waiting ? `${plural(waiting, 'record', 'records')} not sent yet` : 'Nothing waiting',
+				tone: waiting_orgs ? 'warn' : 'ok',
+				action: waiting_orgs ? show('waiting') : null,
 			},
 			{
 				key: 'received',
-				label: 'Records received',
+				label: 'Records received at central',
 				icon: 'inbox',
 				value: received('total'),
-				note: 'All record types',
+				note: `From ${plural(rows.length, 'hospital', 'hospitals')}`,
 				tone: 'ok',
 				action: () => this.open_received(null),
 			},
@@ -1313,67 +1308,42 @@ class CentralSyncStatus {
 	render_orgs() {
 		if (!this.org_rows) return;
 		const PAGE = 24; // 3 or 4 cards per row both divide evenly
+		// The main view is just every hospital's name, A–Z, with search.
+		// Sent / waiting / failed and everything else is in the popup that
+		// opens when a hospital is clicked.
+		// The summary cards above can narrow the list (failed, waiting, not
+		// reporting); "Show all" goes back to every hospital.
 		this.org_filter = this.org_filter || 'all';
 		this.org_page = this.org_page || 0;
 		const all = this.org_matrix_rows();
-		// Filtering is done from the summary cards above; this just says
-		// what is being shown and offers the way back to everything.
-		const FILTER_LABEL = { attention: 'Need attention', waiting: 'Waiting at organizations', stale: 'Stopped reporting' };
 		const query = this.org_query;
+		const FILTER_LABEL = { attention: 'Hospitals with failed records', waiting: 'Hospitals with records waiting', stale: 'Hospitals not reporting' };
 		const list = all
 			.filter((o) => this.org_filter_match(o, this.org_filter) && (!query || o.name.toLowerCase().includes(query)))
-			// Sort as chosen: A–Z, problems first (failures, then silent sites,
-			// then waiting), or most waiting.
-			.sort((a, b) =>
-				this.org_sort === 'problems'
-					? b.g.failed - a.g.failed || b.stale - a.stale || b.g.pending - a.g.pending || a.name.localeCompare(b.name)
-					: this.org_sort === 'waiting'
-					? b.g.pending - a.g.pending || a.name.localeCompare(b.name)
-					: a.name.localeCompare(b.name)
-			);
+			.sort((a, b) => a.name.localeCompare(b.name));
 		const pages = Math.max(1, Math.ceil(list.length / PAGE));
 		this.org_page = Math.min(this.org_page, pages - 1);
 		const visible = list.slice(this.org_page * PAGE, (this.org_page + 1) * PAGE);
-		this.orgs.$block.find('h3').text(`Partner organizations (${fmt(all.length)})`);
+		this.orgs.$block.find('h3').text(`Hospitals (${fmt(all.length)})`);
 
 		this.orgs.$body.html(`
 			<div class="css-matrix-wrap">
 				<div class="css-org-toolbar">
-				<div class="css-segmented" role="tablist" aria-label="Show">${[
-					['all', 'All'],
-					['attention', 'Failed'],
-					['waiting', 'Waiting'],
-				]
-					.map(
-						([key, label]) =>
-							`<button type="button" class="css-seg ${this.org_filter === key ? 'active' : ''}" data-filter="${key}" role="tab" aria-selected="${this.org_filter === key}">${esc(label)} <span>${fmt(all.filter((o) => this.org_filter_match(o, key)).length)}</span></button>`
-					)
-					.join('')}</div>
-					<input type="search" class="form-control css-org-find" placeholder="Find organization" aria-label="Find organization" value="${esc(this.org_query || '')}">
-					<label class="css-org-sort">Sort
-						<select class="form-control">
-							<option value="az" ${this.org_sort !== 'problems' && this.org_sort !== 'waiting' ? 'selected' : ''}>A–Z</option>
-							<option value="problems" ${this.org_sort === 'problems' ? 'selected' : ''}>Problems first</option>
-							<option value="waiting" ${this.org_sort === 'waiting' ? 'selected' : ''}>Most waiting</option>
-						</select>
-					</label>
+					<input type="search" class="form-control css-org-find" placeholder="Find hospital" aria-label="Find hospital" value="${esc(this.org_query || '')}">
+					<span class="css-muted css-org-hint">Click a hospital to see all its details.</span>
 				</div>
 				${
-					this.org_filter === 'stale'
+					this.org_filter !== 'all'
 						? `<div class="css-showing">Showing: <strong>${esc(FILTER_LABEL[this.org_filter] || '')}</strong> (${fmt(list.length)}) · <button type="button" class="css-inline-link css-show-all">Show all ${fmt(all.length)}</button></div>`
 						: ''
 				}
-				<p class="css-muted css-matrix-help">One card per organization. Click a card to see its records, failures, deletions and amounts.</p>
 				${
 					list.length
 						? `<div class="css-ocards">${visible
 								.map((o) => {
 									// Card shows only the hospital name; clicking it opens the
 									// hospital's details.
-									// Light border and icon colour show the status at a glance:
-									// red failed, amber waiting, green all sent.
-									const tone = o.g.failed ? 'danger' : o.g.pending ? 'wait' : 'ok';
-									return `<button type="button" class="css-ocard css-ocard-${tone}" data-org="${esc(o.name)}" title="${esc(o.name)}">
+									return `<button type="button" class="css-ocard" data-org="${esc(o.name)}" title="${esc(o.name)}">
 										<span class="css-ocard-avatar" aria-hidden="true">${icon('building')}</span>
 										<span class="css-ocard-name">${esc(o.name)}</span>
 									</button>`;
@@ -1434,8 +1404,8 @@ class CentralSyncStatus {
 	// open data quality flags.
 	open_org_detail(g) {
 		this.fetch('get_org_amounts', { organization: g.organization }, 'GET')
-			.then((amounts) => this.render_org_detail(g, amounts || {}))
-			.catch(() => this.render_org_detail(g, null));
+			.catch(() => null)
+			.then((amounts) => this.render_org_detail(g, amounts));
 	}
 
 	render_org_detail(g, amounts) {
@@ -1450,6 +1420,7 @@ class CentralSyncStatus {
 			size: 'extra-large',
 			fields: [{ fieldtype: 'HTML', fieldname: 'body' }],
 		});
+		dialog.$wrapper.addClass('css-org-dialog'); // almost full screen width
 		const attrs = (row, kind) =>
 			`data-doctype="${esc(row.reference_doctype)}" data-label="${esc(row.type)}" data-kind="${kind}" data-total="${row.total}"`;
 		// Every record type, always: a type the organization's site has not
@@ -1469,11 +1440,11 @@ class CentralSyncStatus {
 			<tr>
 				<td>${type_text(r.type)}${r.reason ? `<div class="css-org-reason">${esc(r.reason)}</div>` : ''}</td>
 				<td class="css-r css-total">${fmt((r.total || 0) + (r.deleted || 0))}</td>
-				<td class="css-r">${num_link(r.deleted, attrs(r, 'deleted'))}</td>
-				<td class="css-r">${num_link(r.total, attrs(r, 'records'))}</td>
 				<td class="css-r">${num_link(r.sent, attrs(r, 'records'), 'ok')}</td>
 				<td class="css-r">${num_link(r.pending, attrs(r, 'Pending'), 'warn')}</td>
 				<td class="css-r">${num_link(r.failed, attrs(r, 'Failed'), 'danger')}</td>
+				<td class="css-r">${num_link(r.deleted, attrs(r, 'deleted'), 'danger')}</td>
+				<td class="css-r">${num_link(r.total, attrs(r, 'records'))}</td>
 				<td class="css-r css-money">${amount}</td>
 			</tr>`;
 		}).join('');
@@ -1489,10 +1460,10 @@ class CentralSyncStatus {
 			</tr>`;
 		};
 		const amount_cards = amounts
-			? `<h4 class="css-dialog-heading">Amounts <span class="css-muted">— records that reached central</span></h4>
+			? `<h4 class="css-dialog-heading">Amounts <span class="css-muted">— before deleting, deleted, and what is left</span></h4>
 			   <div class="css-list-table">
 				<table class="css-table">
-					<thead><tr><th>Amount</th><th class="css-r">Before deleting</th><th class="css-r">Deleted</th><th class="css-r">After deleting</th></tr></thead>
+					<thead><tr><th>Amount</th><th class="css-r">Before deleting</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
 					<tbody>
 						${money_row('Total bill (claims)', 'Claim Form', 'bill')}
 						${money_row('NWP contribution (claims)', 'Claim Form', 'nwp')}
@@ -1524,12 +1495,12 @@ class CentralSyncStatus {
 				</div>
 				<div class="css-org-stats css-org-stats-wide">
 					${[
-						['Before deleting', g.total + g.deleted, 'before'],
-						['Deleted', g.deleted, 'deleted'],
-						['After deleting', g.total, 'after'],
-						['Shared', g.sent],
+						['Total on their site', g.total + g.deleted, 'before'],
+						['Shared with central', g.sent],
 						['Waiting', g.pending],
 						['Failed', g.failed],
+						['Deleted', g.deleted, 'deleted'],
+						['Left after deleting', g.total, 'after'],
 					]
 						.map(([l, v, part]) => {
 							// Money under the count: claims' total bill and NWP contribution.
@@ -1538,6 +1509,10 @@ class CentralSyncStatus {
 								? `<div class="css-org-stat-money"><span>Bill</span> ${esc(money(claim.bill))}</div>
 								   <div class="css-org-stat-money"><span>NWP</span> ${esc(money(claim.nwp))}</div>`
 								: '';
+							// Deleted box opens the deletion list (shows who deleted each record).
+							if (part === 'deleted' && v > 0) {
+								return `<button type="button" class="css-org-stat css-who-open" title="See who deleted"><div class="css-org-stat-label">${l} ↗</div><div class="css-org-stat-value">${fmt(v)}</div>${money_lines}</button>`;
+							}
 							return `<div class="css-org-stat"><div class="css-org-stat-label">${l}</div><div class="css-org-stat-value">${fmt(v)}</div>${money_lines}</div>`;
 						})
 						.join('')}
@@ -1545,18 +1520,20 @@ class CentralSyncStatus {
 				<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
 				<div class="css-list-table">
 					<table class="css-table">
-						<thead><tr><th>Type</th><th class="css-r">Before deleting</th><th class="css-r">Deleted</th><th class="css-r">After deleting</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Amount</th></tr></thead>
+						<thead><tr><th>Type</th><th class="css-r">Total on their site</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th><th class="css-r">Amount left</th></tr></thead>
 						<tbody>${rows}</tbody>
 					</table>
 				</div>
+				${amount_cards}
 				${checks}
-				<p class="css-muted css-dialog-foot">Before deleting = everything the organization created; After deleting = what it holds now (Before − Deleted). Deleted counts records removed after they had already reached central. Amount: NWP contribution for claims, total budget for budgets, disbursed amount for disbursements.</p>
+				<p class="css-muted css-dialog-foot">Amount left: NWP contribution for claims, total budget for budgets, disbursed amount for disbursements.</p>
 			</div>`);
 		const $w = dialog.fields_dict.body.$wrapper;
 		$w.find('.css-num').on('click', (e) => {
 			const $btn = $(e.currentTarget);
 			this.open_frappe_list(g.organization, $btn.data('doctype'), $btn.data('kind'));
 		});
+		$w.find('.css-who-open').on('click', () => this.open_frappe_list(g.organization, '', 'deleted-all'));
 		$w.find('.css-quality-card').on('click', (e) => {
 			const query = `organization=${encodeURIComponent(g.organization)}&check_type=${encodeURIComponent($(e.currentTarget).data('check'))}&status=Open`;
 			window.open(`/app/claim-quality-flag?${query}`, '_blank', 'noopener');
@@ -1570,7 +1547,10 @@ class CentralSyncStatus {
 	open_frappe_list(organization, doctype, kind) {
 		let target = doctype;
 		let filters = { [ORG_FIELD[doctype] || 'organization']: organization };
-		if (kind === 'deleted') {
+		if (kind === 'deleted-all') {
+			target = 'Central Sync Deletion Log';
+			filters = { organization };
+		} else if (kind === 'deleted') {
 			target = 'Central Sync Deletion Log';
 			filters = { organization, reference_doctype: doctype };
 		} else if (kind === 'Pending' || kind === 'Failed') {
@@ -1820,6 +1800,17 @@ class CentralSyncStatus {
 .css-dq-found{font-size:13px;line-height:1.6;}
 .css-dq-found strong{color:#c92a2a;}
 .css-dq-total{font-size:16px;font-weight:700;color:#c92a2a;}
+.css-ocard-legend{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:12px 16px 8px;font-size:12.5px;color:var(--text-color);}
+.css-ocard-legend>span{display:inline-flex;align-items:center;gap:6px;}
+.css-ocard-key{width:12px;height:12px;border-radius:4px;border:1.5px solid;}
+.css-ocard-key-danger{background:#fdecec;border-color:#f0a3a3;}
+.css-ocard-key-wait{background:#fdf3e1;border-color:#ecc77c;}
+.css-ocard-key-ok{background:#e9f7ef;border-color:#9fd9b4;}
+.css-org-hint{font-size:12.5px;}
+.css-ocards .css-ocard .css-ocard-avatar{background:#eef5fd;color:#1e5fae;}
+.css-org-dialog .modal-dialog{width:65vw !important;max-width:65vw !important;min-width:760px;margin:16px auto;}
+.css-org-stats .css-who-open{border:1px solid transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;}
+.css-org-stats .css-who-open:hover{border-color:var(--border-color);}
 .css-ocards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;padding:4px 16px 16px;}
 .css-ocards .css-ocard{display:flex;align-items:center;gap:10px;min-width:0;min-height:62px;padding:12px 14px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px;font:inherit;color:var(--text-color);text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s;}
 .css-ocards .css-ocard:hover{border-color:var(--gray-400,#c0c6cc);box-shadow:0 1px 3px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.05);}
