@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:return_name",
+ "creation": "2026-12-06 22:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "return_name",
+  "patient_id",
+  "return_date",
+  "against_invoice",
+  "state",
+  "column_break_1",
+  "total_amount",
+  "discount_amount",
+  "discount_account_head",
+  "section_details",
+  "reason",
+  "package_and_service"
+ ],
+ "fields": [
+  {
+   "fieldname": "return_name",
+   "fieldtype": "Data",
+   "label": "Return No.",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "The Odoo return (credit note) number, e.g. RINV/2026/01514."
+  },
+  {
+   "fieldname": "patient_id",
+   "fieldtype": "Data",
+   "label": "Patient ID",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "return_date",
+   "fieldtype": "Date",
+   "label": "Return Date",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "against_invoice",
+   "fieldtype": "Data",
+   "label": "Against Bill",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "The bill this return reverses, when Odoo records it. Blank for a medicine return not linked to a bill."
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Data",
+   "label": "Odoo Status",
+   "read_only": 1,
+   "description": "posted = counted; cancel = cancelled in Odoo, not counted."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_amount",
+   "fieldtype": "Currency",
+   "label": "Return Amount",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "discount_amount",
+   "fieldtype": "Currency",
+   "label": "Discount Reversed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "discount_account_head",
+   "fieldtype": "Data",
+   "label": "Discount Account Head",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_details",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "package_and_service",
+   "fieldtype": "Text",
+   "label": "Items Returned",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-06 22:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "NWP",
+ "name": "Odoo Return Log",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "return_name"
+}

@@ -38,7 +38,7 @@ const QUALITY_CHECKS = [
 	{ key: 'Too Many Subsidies', label: 'Same patient claimed too many times', question: 'More than 5 approved claims for one patient at the same hospital', icon: 'building', tone: 'danger' },
 	{ key: 'Duplicate Invoice Number', label: 'Same bill used twice', question: 'One invoice number used on more than one claim', icon: 'list', tone: 'warn' },
 	{ key: 'Same Patient Same Visit', label: 'Same visit claimed twice', question: 'Same patient, same visit date, more than one claim — and NWP pays, or the same bill amount repeats', icon: 'calendar', tone: 'warn' },
-	{ key: 'Approved Missing Document', label: 'Approved without documents', question: 'Claim approved but the prescription or final bill is missing', icon: 'alert', tone: 'danger' },
+	{ key: 'Approved Missing Document', label: 'Approved without invoice bill', question: 'Claim approved but the invoice bill (final bill) is not uploaded', icon: 'alert', tone: 'danger' },
 ]
 
 // Flag statuses as stored -> as people read them.
@@ -1102,8 +1102,8 @@ class CentralSyncStatus {
 			</div>
 			${
 				paused.length
-					? `<div class="css-rv-note">${icon('clock')}<div><strong>"Approved without documents" is off for ${esc(paused.join(', '))}.</strong>
-						<span>${paused.length === 1 ? 'This hospital does' : 'These hospitals do'} not share prescription and bill files with central, so every claim would look like it has no documents. The check turns back on by itself once files are shared.</span></div></div>`
+					? `<div class="css-rv-note">${icon('clock')}<div><strong>"Approved without invoice bill" is off for ${esc(paused.join(', '))}.</strong>
+						<span>${paused.length === 1 ? 'This hospital does' : 'These hospitals do'} not share invoice bill files with central, so every claim would look like it has no bill. The check turns back on by itself once bill files are shared.</span></div></div>`
 					: ''
 			}`);
 		this.$dq_top.find('.css-rv-start').on('click', (e) => {
@@ -1399,7 +1399,7 @@ class CentralSyncStatus {
 					<div class="css-rv-claimsbox">
 						<div class="css-rv-col-title">The claim${claims.length === 1 ? '' : 's'}${data && data.total_claims > claims.length ? ` <span class="css-muted">(first ${fmt(claims.length)} of ${fmt(data.total_claims)})</span>` : ''}</div>
 						<div class="css-rv-tablewrap"><table class="css-table css-rv-ctable">
-							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Prescription</th><th>Final bill</th></tr></thead>
+							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Invoice no.</th><th>Invoice bill</th></tr></thead>
 							<tbody>${claims
 								.map(
 									(c) => `<tr>
@@ -1410,7 +1410,7 @@ class CentralSyncStatus {
 								<td class="css-r css-nowrap">${esc(money(c.total_actual_final_bill_in_rs))}</td>
 								<td class="css-r css-nowrap"><strong>${esc(money(c.apf_contribution))}</strong></td>
 								<td>${esc(c.approval_status || '—')}</td>
-								<td>${doc(c.upload_prescription)}</td>
+								<td>${esc(c.invoice_number || '—')}</td>
 								<td>${doc(c.upload_final_bill)}</td>
 							</tr>`
 								)
