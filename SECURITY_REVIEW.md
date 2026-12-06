@@ -1,5 +1,7 @@
 # Security Review — NWP (Network Hospital Programme)
 
+> **Note (December 2026):** this review is out of date. `nwp/www/` was removed in September 2026, and the REST API, org → central sync and the newer Desk pages are not covered. See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+
 **Date:** 2026-07-31
 **Scope:** Full repository, primary focus on API security
 **Reviewer:** Claude Code
