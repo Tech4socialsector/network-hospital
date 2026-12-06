@@ -29,7 +29,7 @@ MATCH_CONDITION = """
 
 
 @frappe.whitelist()
-def get_details(filters=None):
+def get_details(filters: str | dict | None = None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 
 	patient_id = (filters.get("patient_id") or "").strip()

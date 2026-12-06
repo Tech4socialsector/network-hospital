@@ -140,9 +140,9 @@ frappe.ui.form.on("Service List and Percentage", {
 		if (duplicates.length > 0) {
 			frappe.show_alert(
 				{
-					message: __(
-						`"${row.service}" is already added. Duplicate procedures are not allowed.`
-					),
+					message: __('"{0}" is already added. Duplicate procedures are not allowed.', [
+						row.service,
+					]),
 					indicator: "red",
 				},
 				5

@@ -359,7 +359,7 @@ def get_deletion_summary():
 
 
 @frappe.whitelist()
-def get_deletions(filters=None):
+def get_deletions(filters: str | dict | None = None):
 	"""Org-side: the record-by-record view behind get_deletion_summary."""
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	status = (filters.get("status") or "").strip()
@@ -460,7 +460,7 @@ def get_central_deletion_summary():
 
 
 @frappe.whitelist()
-def get_central_deletions(filters=None):
+def get_central_deletions(filters: str | dict | None = None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	organization = (filters.get("organization") or "").strip()
 	reference_doctype = (filters.get("reference_doctype") or "").strip()

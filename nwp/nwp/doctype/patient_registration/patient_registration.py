@@ -154,7 +154,7 @@ def get_or_create_location(doctype, value, filters=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def get_location_from_pincode(pincode):
+def get_location_from_pincode(pincode: str | None):
 	import json
 	import urllib.error
 	import urllib.request

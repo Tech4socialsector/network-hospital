@@ -64,7 +64,7 @@ function show_update_rate_dialog(frm) {
 				default: current_end_date || "",
 				read_only: current_end_date ? 1 : 0,
 				description: current_end_date
-					? __(`Auto-filled from the existing End Date (${current_end_date})`)
+					? __("Auto-filled from the existing End Date ({0})", [current_end_date])
 					: __("Cannot be a past date or before the current From Date."),
 			},
 
@@ -120,7 +120,8 @@ function show_update_rate_dialog(frm) {
 					title: __("Invalid Date"),
 					indicator: "red",
 					message: __(
-						`"Close Current Rate On" cannot be before the current From Date (${current_from_date}).`
+						'"Close Current Rate On" cannot be before the current From Date ({0}).',
+						[current_from_date]
 					),
 				});
 				return;
@@ -129,9 +130,9 @@ function show_update_rate_dialog(frm) {
 				frappe.msgprint({
 					title: __("Invalid Date"),
 					indicator: "red",
-					message: __(
-						`"Close Current Rate On" cannot be a past date. Today is ${today}.`
-					),
+					message: __('"Close Current Rate On" cannot be a past date. Today is {0}.', [
+						today,
+					]),
 				});
 				return;
 			}
@@ -140,7 +141,8 @@ function show_update_rate_dialog(frm) {
 					title: __("Invalid Date"),
 					indicator: "red",
 					message: __(
-						`"New Effective Start Date" cannot be a past date. Today is ${today}.`
+						'"New Effective Start Date" cannot be a past date. Today is {0}.',
+						[today]
 					),
 				});
 				return;
@@ -150,7 +152,8 @@ function show_update_rate_dialog(frm) {
 					title: __("Invalid Date"),
 					indicator: "red",
 					message: __(
-						`"New Effective Start Date" must be strictly after "Close Current Rate On" (${close_date}).`
+						'"New Effective Start Date" must be strictly after "Close Current Rate On" ({0}).',
+						[close_date]
 					),
 				});
 				return;
@@ -159,9 +162,9 @@ function show_update_rate_dialog(frm) {
 				frappe.msgprint({
 					title: __("Invalid Date"),
 					indicator: "red",
-					message: __(
-						`"New Effective End Date" cannot be a past date. Today is ${today}.`
-					),
+					message: __('"New Effective End Date" cannot be a past date. Today is {0}.', [
+						today,
+					]),
 				});
 				return;
 			}
@@ -170,7 +173,8 @@ function show_update_rate_dialog(frm) {
 					title: __("Invalid Date"),
 					indicator: "red",
 					message: __(
-						`"New Effective End Date" must be after "Close Current Rate On" (${close_date}).`
+						'"New Effective End Date" must be after "Close Current Rate On" ({0}).',
+						[close_date]
 					),
 				});
 				return;
@@ -180,7 +184,8 @@ function show_update_rate_dialog(frm) {
 					title: __("Invalid Date"),
 					indicator: "red",
 					message: __(
-						`"New Effective End Date" cannot be before New Start Date (${start_date}).`
+						'"New Effective End Date" cannot be before New Start Date ({0}).',
+						[start_date]
 					),
 				});
 				return;
@@ -303,9 +308,9 @@ function show_update_rate_dialog(frm) {
 				if (current_from_date && close_date < current_from_date) {
 					frappe.show_alert(
 						{
-							message: __(
-								`Close date cannot be before From Date (${current_from_date}).`
-							),
+							message: __("Close date cannot be before From Date ({0}).", [
+								current_from_date,
+							]),
 							indicator: "orange",
 						},
 						4
@@ -315,7 +320,8 @@ function show_update_rate_dialog(frm) {
 				}
 				d.fields_dict.new_start_date.df.read_only = 0;
 				d.fields_dict.new_start_date.df.description = __(
-					`Must be a future date and strictly after ${close_date}`
+					"Must be a future date and strictly after {0}",
+					[close_date]
 				);
 				d.fields_dict.new_start_date.refresh();
 				const existing_start = d.get_value("new_start_date");
@@ -347,7 +353,7 @@ function show_update_rate_dialog(frm) {
 		if (start && close && start <= close) {
 			frappe.show_alert(
 				{
-					message: __(`New Start Date must be strictly after ${close}.`),
+					message: __("New Start Date must be strictly after {0}.", [close]),
 					indicator: "orange",
 				},
 				4
@@ -375,7 +381,8 @@ function show_update_rate_dialog(frm) {
 			frappe.show_alert(
 				{
 					message: __(
-						`New Effective End Date must be after Close Current Rate On (${close}).`
+						"New Effective End Date must be after Close Current Rate On ({0}).",
+						[close]
 					),
 					indicator: "orange",
 				},
@@ -387,9 +394,9 @@ function show_update_rate_dialog(frm) {
 		if (end && start && end < start) {
 			frappe.show_alert(
 				{
-					message: __(
-						`New Effective End Date cannot be before New Start Date (${start}).`
-					),
+					message: __("New Effective End Date cannot be before New Start Date ({0}).", [
+						start,
+					]),
 					indicator: "orange",
 				},
 				4
@@ -434,7 +441,8 @@ function show_update_rate_dialog(frm) {
 		setTimeout(function () {
 			d.fields_dict.new_start_date.df.read_only = 0;
 			d.fields_dict.new_start_date.df.description = __(
-				`Must be a future date and strictly after ${current_end_date}`
+				"Must be a future date and strictly after {0}",
+				[current_end_date]
 			);
 			d.fields_dict.new_start_date.refresh();
 		}, 100);

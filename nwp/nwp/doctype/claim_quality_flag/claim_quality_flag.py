@@ -290,7 +290,7 @@ def get_summary(organization=None):
 
 
 @frappe.whitelist()
-def get_flags(organization=None, check_type=None, status=None):
+def get_flags(organization: str | None = None, check_type: str | None = None, status: str | None = None):
 	frappe.only_for("System Manager")
 	if not _is_central_site():
 		return []
@@ -369,7 +369,7 @@ def _claim_names(flag):
 
 
 @frappe.whitelist()
-def get_review(organization=None):
+def get_review(organization: str | None = None):
 	"""Everything the data quality review screen needs in one call: every
 	flag with its claims, the NWP money on them and a level —
 	  High:   NWP paid money and the claims have more than one problem
@@ -442,7 +442,7 @@ def get_review(organization=None):
 
 
 @frappe.whitelist()
-def get_case(name):
+def get_case(name: str):
 	"""One flag with the facts of each of its claims, for the one-at-a-time
 	review card."""
 	frappe.only_for("System Manager")
