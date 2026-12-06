@@ -3,11 +3,12 @@ name: CI
 on:
   push:
     branches:
+      - develop
       - main
   pull_request:
 
 concurrency:
-  group: main-nwp-${{ github.event.number }}
+  group: nwp-ci-${{ github.event.number }}
   cancel-in-progress: true
 
 jobs:
