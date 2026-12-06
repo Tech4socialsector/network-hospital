@@ -31,9 +31,16 @@ class IntegrationTestPatientClaimForm(IntegrationTestCase):
 		self.other_hospital = make_hospital("_Test Hospital B")
 		self.out_patient = make_master("Type of service", "_Test Out Patient Service")
 		self.in_patient = make_master("Type of service", "In Patient Service")
-		# Defaults on every new claim; a fresh site has no records for them.
-		make_master("Approve Status", "Pending for approval")
-		make_master("Document Status", "Claim form partially filled")
+
+	def test_default_statuses_are_installed_with_the_app(self):
+		# Shipped as fixtures; without them a new site cannot save any claim.
+		self.assertTrue(frappe.db.exists("Approve Status", "Pending for approval"))
+		self.assertTrue(frappe.db.exists("Approve Status", "Approved"))
+		self.assertTrue(frappe.db.exists("Document Status", "Claim form partially filled"))
+
+		claim = make_claim().insert()
+		self.assertEqual(claim.approval_status, "Pending for approval")
+		self.assertEqual(claim.document_status, "Claim form partially filled")
 
 	def test_same_invoice_number_at_same_hospital_is_rejected(self):
 		make_claim(invoice_number="INV-001", organization_copy=self.hospital).insert()

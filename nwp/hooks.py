@@ -301,6 +301,18 @@ fixtures = [
 		"dt": "Role",
 		"filters": [["name", "in", ["NWP Data Entry", "NWP Approver"]]],
 	},
+	# Statuses the code relies on: every new Patient Claim Form defaults to
+	# "Pending for approval" / "Claim form partially filled", and approval
+	# logic checks for "Approved". Without these a fresh site cannot save a
+	# claim. Other statuses can still be added from the Desk.
+	{
+		"dt": "Approve Status",
+		"filters": [["name", "in", ["Approved", "Pending for approval"]]],
+	},
+	{
+		"dt": "Document Status",
+		"filters": [["name", "in", ["Claim form partially filled"]]],
+	},
 	# Default assessment question set, so every fresh install keeps a
 	# starting question list out of the box. Assessment Question must import
 	# before Assessment Question Option, since each option links back to its

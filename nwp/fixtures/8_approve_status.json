@@ -1,0 +1,14 @@
+[
+ {
+  "docstatus": 0,
+  "doctype": "Approve Status",
+  "modified": "2026-12-06 00:00:00",
+  "name": "Approved"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Approve Status",
+  "modified": "2026-12-06 00:00:00",
+  "name": "Pending for approval"
+ }
+]
