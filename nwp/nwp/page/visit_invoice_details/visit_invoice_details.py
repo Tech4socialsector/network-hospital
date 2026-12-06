@@ -70,7 +70,7 @@ def get_details(filters=None):
 	# report entirely rather than flagged. Only a visit with NO invoice at
 	# all (of any discount_method) is a genuine "needs manual review" case.
 	visit_conditions.append(
-		f"""(
+		"""(
 			oi.invoice_name IS NOT NULL
 			OR NOT EXISTS (
 				SELECT 1 FROM `tabOdoo Invoice Log` any_oi

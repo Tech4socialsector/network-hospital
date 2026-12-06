@@ -9,6 +9,7 @@
 	},
 	"extends": "eslint:recommended",
 	"rules": {
+		"no-inner-declarations": "off",
 		"indent": "off",
 		"brace-style": "off",
 		"no-mixed-spaces-and-tabs": "off",

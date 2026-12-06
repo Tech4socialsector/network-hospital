@@ -18,7 +18,9 @@ def _is_central_site():
 	return bool(frappe.db.get_single_value("Org Sync Settings", "is_central_site"))
 
 
-def _upsert_flag(check_type, organization, hospital, detail, claim_names, match_key, patient_id=None, invoice_number=None):
+def _upsert_flag(
+	check_type, organization, hospital, detail, claim_names, match_key, patient_id=None, invoice_number=None
+):
 	"""Keeps re-running the checks from creating endless duplicate flags for
 	the same underlying issue — matched by check_type + hospital + match_key,
 	a stable key built per check (see each _detect_* function). An existing
@@ -174,7 +176,10 @@ def _clear_stale_flags(check_type, seen):
 			frappe.db.set_value(
 				"Claim Quality Flag",
 				f.name,
-				{"status": "Resolved", "resolution_note": "Fixed by the hospital — the problem is no longer found."},
+				{
+					"status": "Resolved",
+					"resolution_note": "Fixed by the hospital — the problem is no longer found.",
+				},
 			)
 
 
@@ -300,8 +305,17 @@ def get_flags(organization=None, check_type=None, status=None):
 		"Claim Quality Flag",
 		filters=filters,
 		fields=[
-			"name", "check_type", "organization", "hospital", "patient_id",
-			"invoice_number", "detail", "claims_involved", "flagged_at", "status", "resolution_note",
+			"name",
+			"check_type",
+			"organization",
+			"hospital",
+			"patient_id",
+			"invoice_number",
+			"detail",
+			"claims_involved",
+			"flagged_at",
+			"status",
+			"resolution_note",
 		],
 		order_by="flagged_at desc",
 	)
@@ -313,7 +327,11 @@ DECISIONS = ("Open", "Resolved", "Ignored", "Ask Hospital", "Suspected Fraud")
 def _save_decision(names, status, note=None):
 	if status not in DECISIONS:
 		frappe.throw("Invalid status.")
-	reviewed = {"reviewed_by": None, "reviewed_on": None} if status == "Open" else {"reviewed_by": frappe.session.user, "reviewed_on": now_datetime()}
+	reviewed = (
+		{"reviewed_by": None, "reviewed_on": None}
+		if status == "Open"
+		else {"reviewed_by": frappe.session.user, "reviewed_on": now_datetime()}
+	)
 	for name in names:
 		if not frappe.db.exists("Claim Quality Flag", name):
 			frappe.throw(f"No such flag: {name}")
@@ -367,8 +385,18 @@ def get_review(organization=None):
 		"Claim Quality Flag",
 		filters=filters,
 		fields=[
-			"name", "check_type", "organization", "hospital", "patient_id", "invoice_number",
-			"detail", "claims_involved", "status", "resolution_note", "reviewed_by", "reviewed_on",
+			"name",
+			"check_type",
+			"organization",
+			"hospital",
+			"patient_id",
+			"invoice_number",
+			"detail",
+			"claims_involved",
+			"status",
+			"resolution_note",
+			"reviewed_by",
+			"reviewed_on",
 		],
 		order_by="hospital asc, name asc",
 	)
@@ -427,9 +455,21 @@ def get_case(name):
 			"Patient Claim Form",
 			c,
 			[
-				"name", "patient_id", "name1", "age", "gender", "date_of_visit", "type_of_service",
-				"final_diagnosis", "total_actual_final_bill_in_rs", "apf_contribution", "approval_status",
-				"invoice_number", "invoice_date", "upload_prescription", "upload_final_bill",
+				"name",
+				"patient_id",
+				"name1",
+				"age",
+				"gender",
+				"date_of_visit",
+				"type_of_service",
+				"final_diagnosis",
+				"total_actual_final_bill_in_rs",
+				"apf_contribution",
+				"approval_status",
+				"invoice_number",
+				"invoice_date",
+				"upload_prescription",
+				"upload_final_bill",
 			],
 			as_dict=True,
 		)
@@ -446,5 +486,9 @@ def get_organizations():
 	if not _is_central_site():
 		return []
 	return frappe.get_all(
-		"Claim Quality Flag", distinct=True, filters={"organization": ["is", "set"]}, pluck="organization", order_by="organization asc"
+		"Claim Quality Flag",
+		distinct=True,
+		filters={"organization": ["is", "set"]},
+		pluck="organization",
+		order_by="organization asc",
 	)

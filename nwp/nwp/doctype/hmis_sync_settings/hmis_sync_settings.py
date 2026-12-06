@@ -124,7 +124,7 @@ def _native_query(url, token, db_id, sql, limit=None):
 		frappe.throw(f"Metabase query failed: {result.get('error')}")
 	data = result.get("data", {})
 	cols = [c.get("name") for c in data.get("cols", [])]
-	return [dict(zip(cols, row)) for row in data.get("rows", [])]
+	return [dict(zip(cols, row, strict=False)) for row in data.get("rows", [])]
 
 
 def _sync_from_date(settings):
@@ -195,7 +195,9 @@ def _sanitize_for_doctype(doctype, row):
 	column type rejects outright.
 	"""
 	meta = frappe.get_meta(doctype)
-	numeric_fields = {df.fieldname for df in meta.fields if df.fieldtype in ("Int", "Float", "Currency", "Check", "Percent")}
+	numeric_fields = {
+		df.fieldname for df in meta.fields if df.fieldtype in ("Int", "Float", "Currency", "Check", "Percent")
+	}
 	date_fields = {df.fieldname for df in meta.fields if df.fieldtype == "Date"}
 	out = {}
 	for k, v in row.items():
@@ -251,7 +253,9 @@ def sync_bahmni_patient_visits(url, token, settings):
 		if not visit_id:
 			continue
 
-		if not _visit_has_invoice(row.get("patient_id"), row.get("date_of_visit"), row.get("date_of_discharge")):
+		if not _visit_has_invoice(
+			row.get("patient_id"), row.get("date_of_visit"), row.get("date_of_discharge")
+		):
 			continue
 
 		row = _sanitize_for_doctype("Bahmni Patient Visit Log", row)
@@ -299,7 +303,9 @@ def _standard_nwp_split(settings, row, total_bill, patient_contribution, account
 		tribal_rate = (flt(settings.tribal_hospital_contribution_rate) or 0) / 100
 		hospital_additional_contribution = flt(total_bill * tribal_rate, 2) if is_tribal else 0
 		result["hospital_additional_contribution"] = hospital_additional_contribution
-		result["nwp_contribution"] = flt(total_bill - patient_contribution - hospital_additional_contribution, 2)
+		result["nwp_contribution"] = flt(
+			total_bill - patient_contribution - hospital_additional_contribution, 2
+		)
 	elif other_donor_name:
 		result["other_donor_contribution"] = flt(row.get("discount_amount"))
 		result["other_donor_name"] = other_donor_name
@@ -366,7 +372,11 @@ def sync_odoo_invoices(url, token, settings):
 		is_tribal = (row.get("bahmni_registration_status") or "").strip().lower() == "tribal"
 
 		row["patient_contribution"] = patient_contribution
-		row.update(_calculate_contribution_split(settings, row, total_bill, patient_contribution, account_head, is_tribal))
+		row.update(
+			_calculate_contribution_split(
+				settings, row, total_bill, patient_contribution, account_head, is_tribal
+			)
+		)
 
 		values = _sanitize_for_doctype("Odoo Invoice Log", row)
 
@@ -488,7 +498,9 @@ def _run_sync_for(settings):
 	try:
 		fetched, created, updated = sync_bahmni_patient_visits(url, token, settings)
 		_log_run(settings, "Bahmni", "Success", fetched, created, updated)
-		summary_lines.append(f"Bahmni Patient Visit Log: {fetched} fetched, {created} created, {updated} updated")
+		summary_lines.append(
+			f"Bahmni Patient Visit Log: {fetched} fetched, {created} created, {updated} updated"
+		)
 		settings.db_set("last_bahmni_sync_on", now_datetime())
 	except Exception:
 		error = frappe.get_traceback()
@@ -512,7 +524,9 @@ def _run_sync_for(settings):
 	try:
 		from nwp.nwp.page.visit_invoice_details.visit_invoice_details import map_synced_records
 
-		organization = frappe.db.get_value("Hospital With Organization", settings.hospital_name, "organization")
+		organization = frappe.db.get_value(
+			"Hospital With Organization", settings.hospital_name, "organization"
+		)
 		map_synced_records(settings.hospital_name, organization)
 		_log_run(settings, "Mapping", "Success")
 	except Exception:

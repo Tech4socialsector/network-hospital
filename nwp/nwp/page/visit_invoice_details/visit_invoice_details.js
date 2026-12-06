@@ -1,7 +1,7 @@
-frappe.pages['visit-invoice-details'].on_page_load = function (wrapper) {
+frappe.pages["visit-invoice-details"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
-		title: 'Visit & Invoice Details',
+		title: "Visit & Invoice Details",
 		single_column: true,
 	});
 
@@ -24,9 +24,9 @@ class VisitInvoiceDetails {
 	}
 
 	make_summary_cards() {
-		if (!document.getElementById('nwp-vid-card-style')) {
-			const style = document.createElement('style');
-			style.id = 'nwp-vid-card-style';
+		if (!document.getElementById("nwp-vid-card-style")) {
+			const style = document.createElement("style");
+			style.id = "nwp-vid-card-style";
 			style.textContent = `
 .nwp-vid-cards{display:flex;gap:12px;margin:0 0 16px;flex-wrap:wrap;}
 .nwp-vid-card{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:12px 18px;min-width:150px;box-shadow:0 1px 3px rgba(0,0,0,.06);cursor:pointer;transition:transform .15s,box-shadow .15s;}
@@ -47,13 +47,13 @@ class VisitInvoiceDetails {
 			</div>
 		`).appendTo(this.page.body);
 
-		this.$cards.on('click', '.nwp-vid-card', (e) => {
-			const filter = $(e.currentTarget).attr('data-filter');
-			if (filter === 'review') {
+		this.$cards.on("click", ".nwp-vid-card", (e) => {
+			const filter = $(e.currentTarget).attr("data-filter");
+			if (filter === "review") {
 				this.review_only_field.set_value(1);
 				this.refresh();
 			}
-			this.$table_wrapper.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
+			this.$table_wrapper.get(0).scrollIntoView({ behavior: "smooth", block: "start" });
 		});
 	}
 
@@ -73,57 +73,60 @@ class VisitInvoiceDetails {
 		const page = this.page;
 
 		this.patient_id_field = page.add_field({
-			fieldname: 'patient_id',
-			label: 'Patient ID',
-			fieldtype: 'Data',
+			fieldname: "patient_id",
+			label: "Patient ID",
+			fieldtype: "Data",
 		});
 		this.treatment_category_field = page.add_field({
-			fieldname: 'treatment_category',
-			label: 'Visit Type',
-			fieldtype: 'Select',
-			options: '\nOPD\nIPD',
+			fieldname: "treatment_category",
+			label: "Visit Type",
+			fieldtype: "Select",
+			options: "\nOPD\nIPD",
 		});
 		this.registration_status_field = page.add_field({
-			fieldname: 'registration_status',
-			label: 'Registration Status',
-			fieldtype: 'Data',
+			fieldname: "registration_status",
+			label: "Registration Status",
+			fieldtype: "Data",
 		});
 		this.diagnosis_field = page.add_field({
-			fieldname: 'diagnosis',
-			label: 'Diagnosis',
-			fieldtype: 'Data',
+			fieldname: "diagnosis",
+			label: "Diagnosis",
+			fieldtype: "Data",
 		});
 		this.discount_account_head_field = page.add_field({
-			fieldname: 'discount_account_head',
-			label: 'Discount Account Head',
-			fieldtype: 'Data',
+			fieldname: "discount_account_head",
+			label: "Discount Account Head",
+			fieldtype: "Data",
 		});
 		this.date_from_field = page.add_field({
-			fieldname: 'date_from',
-			label: 'Visit Date From',
-			fieldtype: 'Date',
+			fieldname: "date_from",
+			label: "Visit Date From",
+			fieldtype: "Date",
 		});
 		this.date_to_field = page.add_field({
-			fieldname: 'date_to',
-			label: 'Visit Date To',
-			fieldtype: 'Date',
+			fieldname: "date_to",
+			label: "Visit Date To",
+			fieldtype: "Date",
 		});
 		this.review_only_field = page.add_field({
-			fieldname: 'review_only',
-			label: 'Needs Manual Review Only',
-			fieldtype: 'Check',
+			fieldname: "review_only",
+			label: "Needs Manual Review Only",
+			fieldtype: "Check",
 			change: () => this.refresh(),
 		});
 
-		page.set_primary_action('Apply Filters', () => this.refresh(), 'filter');
-		page.set_secondary_action('Clear', () => this.clear_filters());
-		page.add_inner_button('Export', () => this.export_rows());
+		page.set_primary_action("Apply Filters", () => this.refresh(), "filter");
+		page.set_secondary_action("Clear", () => this.clear_filters());
+		page.add_inner_button("Export", () => this.export_rows());
 	}
 
 	export_rows() {
-		open_url_post('/api/method/nwp.nwp.page.visit_invoice_details.visit_invoice_details.export_xlsx', {
-			filters: JSON.stringify(this.get_filters()),
-		});
+		open_url_post(
+			"/api/method/nwp.nwp.page.visit_invoice_details.visit_invoice_details.export_xlsx",
+			{
+				filters: JSON.stringify(this.get_filters()),
+			}
+		);
 	}
 
 	clear_filters(do_refresh = true) {
@@ -136,7 +139,7 @@ class VisitInvoiceDetails {
 			this.date_from_field,
 			this.date_to_field,
 			this.review_only_field,
-		].forEach((f) => f.set_value(''));
+		].forEach((f) => f.set_value(""));
 		if (do_refresh) this.refresh();
 	}
 
@@ -160,32 +163,36 @@ class VisitInvoiceDetails {
 		this.$totals = $(
 			'<div style="margin:0 0 14px;padding:10px 16px;background:#f8fafc;border:1px solid #e3e8ef;border-radius:8px;font-size:13px;display:flex;flex-wrap:wrap;gap:20px;"></div>'
 		).appendTo(this.page.body);
-		this.$table_wrapper = $('<div></div>').appendTo(this.page.body);
+		this.$table_wrapper = $("<div></div>").appendTo(this.page.body);
 	}
 
 	update_totals(rows) {
-		const fmt = (v) => frappe.format(v, { fieldtype: 'Currency' });
+		const fmt = (v) => frappe.format(v, { fieldtype: "Currency" });
 		const sum = (fieldname) => rows.reduce((acc, r) => acc + (flt(r[fieldname]) || 0), 0);
 
 		this.$totals.html(`
-			<span><b>Total Bill:</b> ${fmt(sum('total_bill'))}</span>
-			<span><b>Patient Contribution:</b> ${fmt(sum('patient_contribution'))}</span>
-			<span><b>Hospital Additional Contribution:</b> ${fmt(sum('hospital_additional_contribution'))}</span>
-			<span><b>NWP Contribution:</b> ${fmt(sum('nwp_contribution'))}</span>
-			<span><b>Other Donor Contribution:</b> ${fmt(sum('other_donor_contribution'))}</span>
+			<span><b>Total Bill:</b> ${fmt(sum("total_bill"))}</span>
+			<span><b>Patient Contribution:</b> ${fmt(sum("patient_contribution"))}</span>
+			<span><b>Hospital Additional Contribution:</b> ${fmt(
+				sum("hospital_additional_contribution")
+			)}</span>
+			<span><b>NWP Contribution:</b> ${fmt(sum("nwp_contribution"))}</span>
+			<span><b>Other Donor Contribution:</b> ${fmt(sum("other_donor_contribution"))}</span>
 		`);
 	}
 
 	refresh() {
-		this.$count.text('Loading...');
+		this.$count.text("Loading...");
 		frappe.call({
-			method: 'nwp.nwp.page.visit_invoice_details.visit_invoice_details.get_details',
+			method: "nwp.nwp.page.visit_invoice_details.visit_invoice_details.get_details",
 			args: { filters: this.get_filters() },
 			freeze: true,
 			callback: (r) => {
 				const rows = r.message || [];
 				this.$count.text(
-					rows.length + ' row(s)' + (rows.length >= 5000 ? ' (capped at 5000, narrow your filters)' : '')
+					rows.length +
+						" row(s)" +
+						(rows.length >= 5000 ? " (capped at 5000, narrow your filters)" : "")
 				);
 				this.update_summary_cards(rows);
 				this.update_totals(rows);
@@ -195,9 +202,9 @@ class VisitInvoiceDetails {
 	}
 
 	make_table_style() {
-		if (document.getElementById('nwp-vid-table-style')) return;
-		const style = document.createElement('style');
-		style.id = 'nwp-vid-table-style';
+		if (document.getElementById("nwp-vid-table-style")) return;
+		const style = document.createElement("style");
+		style.id = "nwp-vid-table-style";
 		style.textContent = `
 .nwp-vid-badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap;}
 .nwp-vid-badge-warn{background:#fef3c7;color:#92400e;}
@@ -212,66 +219,79 @@ class VisitInvoiceDetails {
 	render_table(rows) {
 		this.make_table_style();
 
-		const currency = (v) => (v === null || v === undefined || v === '' ? '' : frappe.format(v, { fieldtype: 'Currency' }));
-		const user_date = (v) => (v ? frappe.datetime.str_to_user(String(v).slice(0, 10)) : '');
-		const badge = (cls, label) => `<span class="nwp-vid-badge ${cls}">${frappe.utils.escape_html(label)}</span>`;
+		const currency = (v) =>
+			v === null || v === undefined || v === ""
+				? ""
+				: frappe.format(v, { fieldtype: "Currency" });
+		const user_date = (v) => (v ? frappe.datetime.str_to_user(String(v).slice(0, 10)) : "");
+		const badge = (cls, label) =>
+			`<span class="nwp-vid-badge ${cls}">${frappe.utils.escape_html(label)}</span>`;
 
 		const columns = [
-			{ name: 'OP/IP ID', width: 100 },
-			{ name: 'Patient ID', width: 110 },
+			{ name: "OP/IP ID", width: 100 },
+			{ name: "Patient ID", width: 110 },
 			{
-				name: 'Visit Type',
+				name: "Visit Type",
 				width: 90,
-				align: 'center',
-				format: (v) => (v ? badge(v === 'IPD' ? 'nwp-vid-badge-ipd' : 'nwp-vid-badge-opd', v) : ''),
+				align: "center",
+				format: (v) =>
+					v ? badge(v === "IPD" ? "nwp-vid-badge-ipd" : "nwp-vid-badge-opd", v) : "",
 			},
-			{ name: 'Date Of Visit', width: 100 },
-			{ name: 'Date Of Discharge', width: 110 },
-			{ name: 'Visit Status', width: 90, align: 'center' },
-			{ name: 'Registration Status', width: 120 },
-			{ name: 'Diagnosis', width: 170 },
-			{ name: 'Invoice Name', width: 150 },
-			{ name: 'Invoice Date', width: 100 },
-			{ name: 'Total Bill', width: 110, align: 'right' },
-			{ name: 'Discount Amount', width: 110, align: 'right' },
-			{ name: 'Discount Method', width: 110, align: 'center' },
-			{ name: 'Discount Account Head', width: 210 },
-			{ name: 'Doctor Name', width: 160 },
-			{ name: 'Invoice Total', width: 110, align: 'right' },
-			{ name: 'Patient Contribution', width: 130, align: 'right' },
-			{ name: 'Hospital Additional Contribution', width: 170, align: 'right' },
-			{ name: 'NWP Contribution', width: 120, align: 'right' },
-			{ name: 'Other Donor Contribution', width: 150, align: 'right' },
+			{ name: "Date Of Visit", width: 100 },
+			{ name: "Date Of Discharge", width: 110 },
+			{ name: "Visit Status", width: 90, align: "center" },
+			{ name: "Registration Status", width: 120 },
+			{ name: "Diagnosis", width: 170 },
+			{ name: "Invoice Name", width: 150 },
+			{ name: "Invoice Date", width: 100 },
+			{ name: "Total Bill", width: 110, align: "right" },
+			{ name: "Discount Amount", width: 110, align: "right" },
+			{ name: "Discount Method", width: 110, align: "center" },
+			{ name: "Discount Account Head", width: 210 },
+			{ name: "Doctor Name", width: 160 },
+			{ name: "Invoice Total", width: 110, align: "right" },
+			{ name: "Patient Contribution", width: 130, align: "right" },
+			{ name: "Hospital Additional Contribution", width: 170, align: "right" },
+			{ name: "NWP Contribution", width: 120, align: "right" },
+			{ name: "Other Donor Contribution", width: 150, align: "right" },
 			{
-				name: 'Mapped To Claim Form',
+				name: "Mapped To Claim Form",
 				width: 130,
-				align: 'center',
-				format: (v) => badge(cint(v) ? 'nwp-vid-badge-ok' : 'nwp-vid-badge-muted', cint(v) ? 'Mapped' : 'Not Mapped'),
+				align: "center",
+				format: (v) =>
+					badge(
+						cint(v) ? "nwp-vid-badge-ok" : "nwp-vid-badge-muted",
+						cint(v) ? "Mapped" : "Not Mapped"
+					),
 			},
 			{
-				name: 'Needs Manual Review',
+				name: "Needs Manual Review",
 				width: 140,
-				align: 'center',
-				format: (v) => badge(cint(v) ? 'nwp-vid-badge-warn' : 'nwp-vid-badge-ok', cint(v) ? '⚠ Review' : 'OK'),
+				align: "center",
+				format: (v) =>
+					badge(
+						cint(v) ? "nwp-vid-badge-warn" : "nwp-vid-badge-ok",
+						cint(v) ? "⚠ Review" : "OK"
+					),
 			},
 		].map((c) => Object.assign({ editable: false, resizable: true }, c));
 
 		const data = rows.map((row) => [
-			row.visit_id || '',
-			row.patient_id || '',
-			row.treatment_category || '',
+			row.visit_id || "",
+			row.patient_id || "",
+			row.treatment_category || "",
 			user_date(row.date_of_visit),
 			user_date(row.date_of_discharge),
-			row.visit_status || '',
-			row.registration_status || '',
-			row.diagnosis || '',
-			row.invoice_name || '',
+			row.visit_status || "",
+			row.registration_status || "",
+			row.diagnosis || "",
+			row.invoice_name || "",
 			user_date(row.invoice_date),
 			currency(row.total_bill),
 			currency(row.discount_amount),
-			row.discount_method || '',
-			row.discount_account_head || '',
-			row.doctor_name || '',
+			row.discount_method || "",
+			row.discount_account_head || "",
+			row.doctor_name || "",
 			currency(row.invoice_total),
 			currency(row.patient_contribution),
 			currency(row.hospital_additional_contribution),
@@ -289,11 +309,11 @@ class VisitInvoiceDetails {
 		this.datatable = new frappe.DataTable(this.$table_wrapper.get(0), {
 			columns: columns,
 			data: data,
-			layout: 'fixed',
+			layout: "fixed",
 			cellHeight: 36,
 			serialNoColumn: true,
 			checkboxColumn: false,
-			noDataMessage: __('No matching visits or invoices'),
+			noDataMessage: __("No matching visits or invoices"),
 		});
 	}
 }

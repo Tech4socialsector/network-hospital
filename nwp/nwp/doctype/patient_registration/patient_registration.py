@@ -29,7 +29,9 @@ class PatientRegistration(Document):
 		is the permanent fix so it never recurs for future imports."""
 		if self.organization or not self.hospital_name:
 			return
-		self.organization = frappe.db.get_value("Hospital With Organization", self.hospital_name, "organization")
+		self.organization = frappe.db.get_value(
+			"Hospital With Organization", self.hospital_name, "organization"
+		)
 
 	def sync_assessment_answer_fetch_fields(self):
 		"""score and selected_option_label are both fetch_from selected_option
@@ -72,7 +74,9 @@ class PatientRegistration(Document):
 			filters["hospital_name"] = self.hospital_name
 		existing = frappe.db.get_value("Patient Registration", filters)
 		if existing:
-			frappe.throw(f"A Patient Registration ({existing}) with Patient ID '{self.patient_id}' already exists.")
+			frappe.throw(
+				f"A Patient Registration ({existing}) with Patient ID '{self.patient_id}' already exists."
+			)
 
 	def populate_assessment_answers(self):
 		"""Populate one answer row per question currently defined in
@@ -162,9 +166,7 @@ def get_location_from_pincode(pincode):
 		frappe.throw(_("Pincode must be a 6-digit number"))
 
 	try:
-		with urllib.request.urlopen(
-			f"https://api.postalpincode.in/pincode/{pincode}", timeout=5
-		) as response:
+		with urllib.request.urlopen(f"https://api.postalpincode.in/pincode/{pincode}", timeout=5) as response:
 			result = json.loads(response.read())[0]
 	except (urllib.error.URLError, TimeoutError, ValueError, IndexError):
 		frappe.throw(_("Could not fetch location details for pincode {0}").format(pincode))

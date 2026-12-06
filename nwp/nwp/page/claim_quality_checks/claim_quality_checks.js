@@ -1,7 +1,7 @@
-frappe.pages['claim-quality-checks'].on_page_load = function (wrapper) {
+frappe.pages["claim-quality-checks"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
-		title: 'Data Quality & Fraud Checks',
+		title: "Data Quality & Fraud Checks",
 		single_column: true,
 	});
 
@@ -10,32 +10,32 @@ frappe.pages['claim-quality-checks'].on_page_load = function (wrapper) {
 
 // One place to change a check's label/colour/icon if a new check is ever added.
 const CHECK_META = {
-	'Too Many Subsidies': {
-		label: 'Too Many Subsidies',
-		caption: 'Same patient, same hospital, more than 5 Approved claims',
-		bg: '#fff1f2',
-		fg: '#be123c',
+	"Too Many Subsidies": {
+		label: "Too Many Subsidies",
+		caption: "Same patient, same hospital, more than 5 Approved claims",
+		bg: "#fff1f2",
+		fg: "#be123c",
 		icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
 	},
-	'Duplicate Invoice Number': {
-		label: 'Duplicate Invoice Number',
-		caption: 'Same hospital, same invoice number on more than one claim',
-		bg: '#fff7ed',
-		fg: '#c2410c',
+	"Duplicate Invoice Number": {
+		label: "Duplicate Invoice Number",
+		caption: "Same hospital, same invoice number on more than one claim",
+		bg: "#fff7ed",
+		fg: "#c2410c",
 		icon: '<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
 	},
-	'Same Patient Same Visit': {
-		label: 'Same Patient, Same Visit',
-		caption: 'Same patient, hospital and Date of Visit on more than one claim',
-		bg: '#fefce8',
-		fg: '#a16207',
+	"Same Patient Same Visit": {
+		label: "Same Patient, Same Visit",
+		caption: "Same patient, hospital and Date of Visit on more than one claim",
+		bg: "#fefce8",
+		fg: "#a16207",
 		icon: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
 	},
-	'Approved Missing Document': {
-		label: 'Approved, Missing Document',
-		caption: 'Marked Approved with no Prescription or Final Bill uploaded',
-		bg: '#f0f9ff',
-		fg: '#0369a1',
+	"Approved Missing Document": {
+		label: "Approved, Missing Document",
+		caption: "Marked Approved with no Prescription or Final Bill uploaded",
+		bg: "#f0f9ff",
+		fg: "#0369a1",
 		icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/>',
 	},
 };
@@ -49,18 +49,25 @@ function svg_icon(pathData, color, size) {
 
 function record_link(doctype, name) {
 	const route = frappe.utils.get_form_link(doctype, name);
-	return `<a href="${route}" target="_blank" rel="noopener">${frappe.utils.escape_html(name)}</a>`;
+	return `<a href="${route}" target="_blank" rel="noopener">${frappe.utils.escape_html(
+		name
+	)}</a>`;
 }
 
 function status_chip(status) {
-	const cls = status === 'Open' ? 'nwp-cqc-chip-danger' : status === 'Resolved' ? 'nwp-cqc-chip-success' : 'nwp-cqc-chip-muted';
+	const cls =
+		status === "Open"
+			? "nwp-cqc-chip-danger"
+			: status === "Resolved"
+			? "nwp-cqc-chip-success"
+			: "nwp-cqc-chip-muted";
 	return `<span class="nwp-cqc-chip ${cls}">${frappe.utils.escape_html(status)}</span>`;
 }
 
 class ClaimQualityChecks {
 	constructor(page) {
 		this.page = page;
-		this.filters = { organization: '', check_type: '', status: 'Open' };
+		this.filters = { organization: "", check_type: "", status: "Open" };
 		this.table_page = 0;
 		this.ensure_style();
 		this.build();
@@ -69,9 +76,9 @@ class ClaimQualityChecks {
 	}
 
 	ensure_style() {
-		if (document.getElementById('nwp-cqc-style')) return;
-		const style = document.createElement('style');
-		style.id = 'nwp-cqc-style';
+		if (document.getElementById("nwp-cqc-style")) return;
+		const style = document.createElement("style");
+		style.id = "nwp-cqc-style";
 		style.textContent = `
 .nwp-cqc-panel{background:#fff;border:1px solid #f1f0f9;border-radius:14px;box-shadow:0 1px 3px rgba(20,16,60,.05);padding:18px 20px;margin-bottom:16px;}
 .nwp-cqc-intro{color:#8b8aa0;font-size:13px;margin:-4px 0 16px;}
@@ -118,7 +125,7 @@ class ClaimQualityChecks {
 	}
 
 	build() {
-		this.page.set_secondary_action('Recompute Now', () => this.recompute());
+		this.page.set_secondary_action("Recompute Now", () => this.recompute());
 
 		$(`
 			<div class="nwp-cqc-header-row">
@@ -126,35 +133,48 @@ class ClaimQualityChecks {
 				<span class="nwp-cqc-asof"></span>
 			</div>
 		`).appendTo(this.page.body);
-		this.$asof = this.page.body.find('.nwp-cqc-asof');
+		this.$asof = this.page.body.find(".nwp-cqc-asof");
 
-		const $filterPanel = $('<div class="nwp-cqc-panel nwp-cqc-filters"></div>').appendTo(this.page.body);
+		const $filterPanel = $('<div class="nwp-cqc-panel nwp-cqc-filters"></div>').appendTo(
+			this.page.body
+		);
 
 		this.organization_field = frappe.ui.form.make_control({
-			df: { fieldtype: 'Select', label: 'Organization', fieldname: 'organization', options: ['', 'All Organizations'] },
+			df: {
+				fieldtype: "Select",
+				label: "Organization",
+				fieldname: "organization",
+				options: ["", "All Organizations"],
+			},
 			parent: $('<div class="nwp-cqc-filter-field"></div>').appendTo($filterPanel),
 			render_input: true,
 		});
-		this.organization_field.set_value('All Organizations');
-		this.organization_field.$input.on('change', () => {
-			this.filters.organization = this.organization_field.get_value() === 'All Organizations' ? '' : this.organization_field.get_value();
+		this.organization_field.set_value("All Organizations");
+		this.organization_field.$input.on("change", () => {
+			this.filters.organization =
+				this.organization_field.get_value() === "All Organizations"
+					? ""
+					: this.organization_field.get_value();
 			this.table_page = 0;
 			this.refresh();
 		});
 
 		this.status_field = frappe.ui.form.make_control({
 			df: {
-				fieldtype: 'Select',
-				label: 'Status',
-				fieldname: 'status',
-				options: ['Open', 'Resolved', 'Ignored', 'All Statuses'],
+				fieldtype: "Select",
+				label: "Status",
+				fieldname: "status",
+				options: ["Open", "Resolved", "Ignored", "All Statuses"],
 			},
 			parent: $('<div class="nwp-cqc-filter-field"></div>').appendTo($filterPanel),
 			render_input: true,
 		});
-		this.status_field.set_value('Open');
-		this.status_field.$input.on('change', () => {
-			this.filters.status = this.status_field.get_value() === 'All Statuses' ? '' : this.status_field.get_value();
+		this.status_field.set_value("Open");
+		this.status_field.$input.on("change", () => {
+			this.filters.status =
+				this.status_field.get_value() === "All Statuses"
+					? ""
+					: this.status_field.get_value();
 			this.table_page = 0;
 			this.render_table();
 		});
@@ -165,7 +185,11 @@ class ClaimQualityChecks {
 			const $card = $(`
 				<button type="button" class="nwp-cqc-kpi-card" data-check="${check_type}">
 					<div class="nwp-cqc-kpi-head">
-						<div class="nwp-cqc-kpi-icon" style="background:${meta.bg};">${svg_icon(meta.icon, meta.fg, 16)}</div>
+						<div class="nwp-cqc-kpi-icon" style="background:${meta.bg};">${svg_icon(
+				meta.icon,
+				meta.fg,
+				16
+			)}</div>
 						<span class="nwp-cqc-kpi-label">${meta.label}</span>
 					</div>
 					<div class="nwp-cqc-kpi-value">—</div>
@@ -173,8 +197,8 @@ class ClaimQualityChecks {
 					<div class="nwp-cqc-kpi-caption">${meta.caption}</div>
 				</button>
 			`).appendTo(this.$kpi_grid);
-			$card.on('click', () => {
-				this.filters.check_type = this.filters.check_type === check_type ? '' : check_type;
+			$card.on("click", () => {
+				this.filters.check_type = this.filters.check_type === check_type ? "" : check_type;
 				this.table_page = 0;
 				this.render_kpis();
 				this.render_table();
@@ -188,16 +212,16 @@ class ClaimQualityChecks {
 				<button class="btn btn-default btn-xs nwp-cqc-export-btn">Export CSV</button>
 			</div>
 		`).appendTo($tableCard);
-		this.$toolbar.find('.nwp-cqc-export-btn').on('click', () => this.export_csv());
-		this.$table_area = $('<div></div>').appendTo($tableCard);
+		this.$toolbar.find(".nwp-cqc-export-btn").on("click", () => this.export_csv());
+		this.$table_area = $("<div></div>").appendTo($tableCard);
 	}
 
 	load_organizations() {
 		frappe.call({
-			method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_organizations',
+			method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_organizations",
 			callback: (r) => {
 				const orgs = r.message || [];
-				this.organization_field.df.options = ['All Organizations', ...orgs];
+				this.organization_field.df.options = ["All Organizations", ...orgs];
 				this.organization_field.set_options();
 			},
 		});
@@ -205,11 +229,11 @@ class ClaimQualityChecks {
 
 	recompute() {
 		frappe.call({
-			method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.recompute_all',
+			method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.recompute_all",
 			freeze: true,
-			freeze_message: __('Checking…'),
+			freeze_message: __("Checking…"),
 			callback: () => {
-				frappe.show_alert({ message: __('Recomputed'), indicator: 'green' });
+				frappe.show_alert({ message: __("Recomputed"), indicator: "green" });
 				this.load_organizations();
 				this.refresh();
 			},
@@ -218,7 +242,7 @@ class ClaimQualityChecks {
 
 	refresh() {
 		frappe.call({
-			method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_summary',
+			method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_summary",
 			args: { organization: this.filters.organization || undefined },
 			callback: (r) => {
 				this.summary_rows = r.message || [];
@@ -226,12 +250,21 @@ class ClaimQualityChecks {
 			},
 		});
 		frappe.call({
-			method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_flags',
+			method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_flags",
 			args: { organization: this.filters.organization || undefined },
 			callback: (r) => {
 				this.all_rows = r.message || [];
-				const latest = this.all_rows.reduce((max, row) => (row.flagged_at > max ? row.flagged_at : max), '');
-				this.$asof.text(latest ? `Last checked: ${frappe.datetime.str_to_user(String(latest).slice(0, 16))}` : '');
+				const latest = this.all_rows.reduce(
+					(max, row) => (row.flagged_at > max ? row.flagged_at : max),
+					""
+				);
+				this.$asof.text(
+					latest
+						? `Last checked: ${frappe.datetime.str_to_user(
+								String(latest).slice(0, 16)
+						  )}`
+						: ""
+				);
 				this.render_table();
 			},
 		});
@@ -244,9 +277,9 @@ class ClaimQualityChecks {
 			const open = matching.reduce((s, r) => s + (r.open_count || 0), 0);
 			const total = matching.reduce((s, r) => s + (r.total_count || 0), 0);
 			const $card = this.$kpi_grid.find(`.nwp-cqc-kpi-card[data-check="${check_type}"]`);
-			$card.find('.nwp-cqc-kpi-value').text(open);
-			$card.find('.nwp-cqc-kpi-total').text(`${total} total`);
-			$card.toggleClass('active', this.filters.check_type === check_type);
+			$card.find(".nwp-cqc-kpi-value").text(open);
+			$card.find(".nwp-cqc-kpi-total").text(`${total} total`);
+			$card.toggleClass("active", this.filters.check_type === check_type);
 		});
 	}
 
@@ -260,10 +293,14 @@ class ClaimQualityChecks {
 
 	render_table() {
 		const rows = this._filtered_rows();
-		this.$toolbar.find('.nwp-cqc-count').text(`${rows.length} flag${rows.length === 1 ? '' : 's'}`);
+		this.$toolbar
+			.find(".nwp-cqc-count")
+			.text(`${rows.length} flag${rows.length === 1 ? "" : "s"}`);
 
 		if (!rows.length) {
-			this.$table_area.html('<div class="nwp-cqc-empty">No flags match the current filters.</div>');
+			this.$table_area.html(
+				'<div class="nwp-cqc-empty">No flags match the current filters.</div>'
+			);
 			return;
 		}
 
@@ -274,32 +311,38 @@ class ClaimQualityChecks {
 
 		const body = visible
 			.map((row) => {
-				const meta = CHECK_META[row.check_type] || { bg: '#f1f2f8', fg: '#6b6880', label: row.check_type };
-				const typePill = `<span class="nwp-cqc-type-pill" style="background:${meta.bg};color:${meta.fg};">${frappe.utils.escape_html(meta.label)}</span>`;
-				const claimLinks = (row.claims_involved || '')
-					.split(',')
+				const meta = CHECK_META[row.check_type] || {
+					bg: "#f1f2f8",
+					fg: "#6b6880",
+					label: row.check_type,
+				};
+				const typePill = `<span class="nwp-cqc-type-pill" style="background:${
+					meta.bg
+				};color:${meta.fg};">${frappe.utils.escape_html(meta.label)}</span>`;
+				const claimLinks = (row.claims_involved || "")
+					.split(",")
 					.map((c) => c.trim())
 					.filter(Boolean)
-					.map((c) => record_link('Patient Claim Form', c))
-					.join(', ');
+					.map((c) => record_link("Patient Claim Form", c))
+					.join(", ");
 				const statusSelect = `
 					<select class="nwp-cqc-status-select" data-name="${row.name}">
-						<option value="Open" ${row.status === 'Open' ? 'selected' : ''}>Open</option>
-						<option value="Resolved" ${row.status === 'Resolved' ? 'selected' : ''}>Resolved</option>
-						<option value="Ignored" ${row.status === 'Ignored' ? 'selected' : ''}>Ignored</option>
+						<option value="Open" ${row.status === "Open" ? "selected" : ""}>Open</option>
+						<option value="Resolved" ${row.status === "Resolved" ? "selected" : ""}>Resolved</option>
+						<option value="Ignored" ${row.status === "Ignored" ? "selected" : ""}>Ignored</option>
 					</select>`;
 				return `
 				<tr>
-					<td>${frappe.utils.escape_html(row.organization || '')}</td>
-					<td>${frappe.utils.escape_html(row.hospital || '')}</td>
+					<td>${frappe.utils.escape_html(row.organization || "")}</td>
+					<td>${frappe.utils.escape_html(row.hospital || "")}</td>
 					<td>${typePill}</td>
-					<td class="nwp-cqc-col-detail">${frappe.utils.escape_html(row.detail || '')}</td>
+					<td class="nwp-cqc-col-detail">${frappe.utils.escape_html(row.detail || "")}</td>
 					<td>${claimLinks}</td>
-					<td>${row.flagged_at ? frappe.datetime.str_to_user(String(row.flagged_at).slice(0, 16)) : ''}</td>
+					<td>${row.flagged_at ? frappe.datetime.str_to_user(String(row.flagged_at).slice(0, 16)) : ""}</td>
 					<td>${statusSelect}</td>
 				</tr>`;
 			})
-			.join('');
+			.join("");
 
 		this.$table_area.html(`
 			<table class="nwp-cqc-table">
@@ -316,30 +359,39 @@ class ClaimQualityChecks {
 				</thead>
 				<tbody>${body}</tbody>
 			</table>
-			${totalPages > 1
-				? `<div class="nwp-cqc-pager">
-					<button class="nwp-cqc-page-btn" data-dir="prev" ${page === 0 ? 'disabled' : ''}>&larr; Previous</button>
-					<span class="nwp-cqc-page-info">${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, rows.length)} of ${rows.length}</span>
-					<button class="nwp-cqc-page-btn" data-dir="next" ${page >= totalPages - 1 ? 'disabled' : ''}>Next &rarr;</button>
+			${
+				totalPages > 1
+					? `<div class="nwp-cqc-pager">
+					<button class="nwp-cqc-page-btn" data-dir="prev" ${
+						page === 0 ? "disabled" : ""
+					}>&larr; Previous</button>
+					<span class="nwp-cqc-page-info">${page * PAGE_SIZE + 1}–${Math.min(
+							(page + 1) * PAGE_SIZE,
+							rows.length
+					  )} of ${rows.length}</span>
+					<button class="nwp-cqc-page-btn" data-dir="next" ${
+						page >= totalPages - 1 ? "disabled" : ""
+					}>Next &rarr;</button>
 				</div>`
-				: ''}
+					: ""
+			}
 		`);
 
-		this.$table_area.find('.nwp-cqc-page-btn').on('click', (e) => {
-			const dir = $(e.currentTarget).data('dir');
-			this.table_page = page + (dir === 'next' ? 1 : -1);
+		this.$table_area.find(".nwp-cqc-page-btn").on("click", (e) => {
+			const dir = $(e.currentTarget).data("dir");
+			this.table_page = page + (dir === "next" ? 1 : -1);
 			this.render_table();
 		});
 
-		this.$table_area.find('.nwp-cqc-status-select').on('change', (e) => {
+		this.$table_area.find(".nwp-cqc-status-select").on("change", (e) => {
 			const $sel = $(e.currentTarget);
-			const name = $sel.data('name');
+			const name = $sel.data("name");
 			const status = $sel.val();
 			frappe.call({
-				method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.set_flag_status',
+				method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.set_flag_status",
 				args: { name, status },
 				callback: () => {
-					frappe.show_alert({ message: __('Updated'), indicator: 'green' });
+					frappe.show_alert({ message: __("Updated"), indicator: "green" });
 					const row = (this.all_rows || []).find((r) => r.name === name);
 					if (row) row.status = status;
 					this.render_kpis();
@@ -351,7 +403,7 @@ class ClaimQualityChecks {
 
 	refresh_summary_only() {
 		frappe.call({
-			method: 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_summary',
+			method: "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.get_summary",
 			args: { organization: this.filters.organization || undefined },
 			callback: (r) => {
 				this.summary_rows = r.message || [];
@@ -363,21 +415,38 @@ class ClaimQualityChecks {
 	// Formula-injection guard: a cell starting with = + - @ or a tab/CR is
 	// prefixed with a quote so a spreadsheet never executes it as a formula.
 	_csv_cell(value) {
-		let v = value === null || value === undefined ? '' : String(value);
+		let v = value === null || value === undefined ? "" : String(value);
 		if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
 		return `"${v.replace(/"/g, '""')}"`;
 	}
 
 	export_csv() {
 		const rows = this._filtered_rows();
-		const header = ['Organization', 'Hospital', 'Check Type', 'Detail', 'Claims Involved', 'Flagged At', 'Status'];
-		const lines = [header, ...rows.map((r) => [
-			r.organization, r.hospital, r.check_type, r.detail, r.claims_involved, r.flagged_at, r.status,
-		])];
-		const csv = lines.map((line) => line.map((v) => this._csv_cell(v)).join(',')).join('\n');
-		const blob = new Blob([csv], { type: 'text/csv' });
+		const header = [
+			"Organization",
+			"Hospital",
+			"Check Type",
+			"Detail",
+			"Claims Involved",
+			"Flagged At",
+			"Status",
+		];
+		const lines = [
+			header,
+			...rows.map((r) => [
+				r.organization,
+				r.hospital,
+				r.check_type,
+				r.detail,
+				r.claims_involved,
+				r.flagged_at,
+				r.status,
+			]),
+		];
+		const csv = lines.map((line) => line.map((v) => this._csv_cell(v)).join(",")).join("\n");
+		const blob = new Blob([csv], { type: "text/csv" });
 		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
+		const a = document.createElement("a");
 		a.href = url;
 		a.download = `claim-quality-flags-${frappe.datetime.now_date()}.csv`;
 		a.click();

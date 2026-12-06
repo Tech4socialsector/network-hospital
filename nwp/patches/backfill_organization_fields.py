@@ -146,7 +146,9 @@ def _backfill_central_pushed_at(doctype):
 	is the closest available stand-in: nothing else updates a record once
 	a push has marked it done."""
 	rows = frappe.get_all(
-		doctype, filters={"pushed_to_central": 1, "central_pushed_at": ["is", "not set"]}, fields=["name", "modified"]
+		doctype,
+		filters={"pushed_to_central": 1, "central_pushed_at": ["is", "not set"]},
+		fields=["name", "modified"],
 	)
 	for row in rows:
 		frappe.db.set_value(doctype, row.name, "central_pushed_at", row.modified, update_modified=False)

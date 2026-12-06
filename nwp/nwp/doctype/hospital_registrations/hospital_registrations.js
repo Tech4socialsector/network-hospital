@@ -19,28 +19,64 @@ const YEARLY_FIELD_GROUPS = [
 			{ fieldname: "data_ipd", fieldtype: "Data", label: "IPD admissions" },
 			{ fieldname: "ndel", fieldtype: "Data", label: "Normal deliveries" },
 			{ fieldname: "cdel", fieldtype: "Data", label: "C-section deliveries" },
-			{ fieldname: "data_surgeries", fieldtype: "Data", label: "Surgeries (excluding minor procedures)" },
+			{
+				fieldname: "data_surgeries",
+				fieldtype: "Data",
+				label: "Surgeries (excluding minor procedures)",
+			},
 		],
 	},
 	{
 		section: "Income",
 		fields: [
-			{ fieldname: "income_from_patient", fieldtype: "Currency", label: "Income from patient" },
-			{ fieldname: "data_wafl", fieldtype: "Currency", label: "Income from nursing school/college" },
-			{ fieldname: "grants_donations_govt_supportreimburse", fieldtype: "Currency", label: "Grants, Donations" },
-			{ fieldname: "supportreimbursements_from_government", fieldtype: "Currency", label: "Support/Reimbursements from Government" },
-			{ fieldname: "bankinterest", fieldtype: "Currency", label: "Bank interest (savings + FD)" },
+			{
+				fieldname: "income_from_patient",
+				fieldtype: "Currency",
+				label: "Income from patient",
+			},
+			{
+				fieldname: "data_wafl",
+				fieldtype: "Currency",
+				label: "Income from nursing school/college",
+			},
+			{
+				fieldname: "grants_donations_govt_supportreimburse",
+				fieldtype: "Currency",
+				label: "Grants, Donations",
+			},
+			{
+				fieldname: "supportreimbursements_from_government",
+				fieldtype: "Currency",
+				label: "Support/Reimbursements from Government",
+			},
+			{
+				fieldname: "bankinterest",
+				fieldtype: "Currency",
+				label: "Bank interest (savings + FD)",
+			},
 			{ fieldname: "other_income", fieldtype: "Data", label: "Other income" },
-			{ fieldname: "add_details_of_other_income_below", fieldtype: "Small Text", label: "Add details of other income below" },
+			{
+				fieldname: "add_details_of_other_income_below",
+				fieldtype: "Small Text",
+				label: "Add details of other income below",
+			},
 		],
 	},
 	{
 		section: "Expenditure",
 		fields: [
 			{ fieldname: "opex", fieldtype: "Currency", label: "Hospital operating expenses" },
-			{ fieldname: "charity", fieldtype: "Currency", label: "Charity / Discount for patients" },
+			{
+				fieldname: "charity",
+				fieldtype: "Currency",
+				label: "Charity / Discount for patients",
+			},
 			{ fieldname: "adminex", fieldtype: "Currency", label: "Admin expense" },
-			{ fieldname: "other_expenses_school_nursing_college_agriculture_etc", fieldtype: "Currency", label: "Other expenses (school, nursing college, agriculture etc.)" },
+			{
+				fieldname: "other_expenses_school_nursing_college_agriculture_etc",
+				fieldtype: "Currency",
+				label: "Other expenses (school, nursing college, agriculture etc.)",
+			},
 			{ fieldname: "comm_work", fieldtype: "Currency", label: "Community work" },
 		],
 	},
@@ -49,8 +85,16 @@ const YEARLY_FIELD_GROUPS = [
 		fields: [
 			{ fieldname: "general__corpus_fund", fieldtype: "Data", label: "Corpus fund" },
 			{ fieldname: "general_fund", fieldtype: "Data", label: "General fund" },
-			{ fieldname: "other_earmarked_funds", fieldtype: "Data", label: "Other earmarked funds" },
-			{ fieldname: "liabilities", fieldtype: "Data", label: "Liabilities (Long+Short Term)" },
+			{
+				fieldname: "other_earmarked_funds",
+				fieldtype: "Data",
+				label: "Other earmarked funds",
+			},
+			{
+				fieldname: "liabilities",
+				fieldtype: "Data",
+				label: "Liabilities (Long+Short Term)",
+			},
 		],
 	},
 ];
@@ -62,7 +106,9 @@ const COMPUTED_FIELDNAMES = [
 	"last_3_year_average_annual_surplus__deficit_in_rs", // Surplus/Deficit
 ];
 
-const ALL_YEARLY_FIELDNAMES = YEARLY_FIELD_GROUPS.flatMap((g) => g.fields.map((f) => f.fieldname)).concat(COMPUTED_FIELDNAMES);
+const ALL_YEARLY_FIELDNAMES = YEARLY_FIELD_GROUPS.flatMap((g) =>
+	g.fields.map((f) => f.fieldname)
+).concat(COMPUTED_FIELDNAMES);
 
 frappe.ui.form.on("Hospital Registrations", {
 	refresh(frm) {
@@ -76,21 +122,45 @@ frappe.ui.form.on("Hospital Registrations", {
 		frm.refresh_field("yearly_data");
 
 		if (!frm.is_new()) {
-			frm.add_custom_button(__("Update for New Year"), () => show_update_year_dialog(frm)).addClass("btn-primary");
+			frm.add_custom_button(__("Update for New Year"), () =>
+				show_update_year_dialog(frm)
+			).addClass("btn-primary");
 		}
 	},
 
-	income_from_patient(frm) { calculate_totals(frm); },
-	data_wafl(frm) { calculate_totals(frm); },
-	grants_donations_govt_supportreimburse(frm) { calculate_totals(frm); },
-	supportreimbursements_from_government(frm) { calculate_totals(frm); },
-	bankinterest(frm) { calculate_totals(frm); },
-	other_income(frm) { calculate_totals(frm); },
-	opex(frm) { calculate_totals(frm); },
-	charity(frm) { calculate_totals(frm); },
-	adminex(frm) { calculate_totals(frm); },
-	other_expenses_school_nursing_college_agriculture_etc(frm) { calculate_totals(frm); },
-	comm_work(frm) { calculate_totals(frm); },
+	income_from_patient(frm) {
+		calculate_totals(frm);
+	},
+	data_wafl(frm) {
+		calculate_totals(frm);
+	},
+	grants_donations_govt_supportreimburse(frm) {
+		calculate_totals(frm);
+	},
+	supportreimbursements_from_government(frm) {
+		calculate_totals(frm);
+	},
+	bankinterest(frm) {
+		calculate_totals(frm);
+	},
+	other_income(frm) {
+		calculate_totals(frm);
+	},
+	opex(frm) {
+		calculate_totals(frm);
+	},
+	charity(frm) {
+		calculate_totals(frm);
+	},
+	adminex(frm) {
+		calculate_totals(frm);
+	},
+	other_expenses_school_nursing_college_agriculture_etc(frm) {
+		calculate_totals(frm);
+	},
+	comm_work(frm) {
+		calculate_totals(frm);
+	},
 });
 
 function calculate_totals(frm) {
@@ -113,7 +183,10 @@ function calculate_totals(frm) {
 
 	frm.set_value("last_3_years_average_hospital_expenditure_in_rs", total_expenditure);
 
-	frm.set_value("last_3_year_average_annual_surplus__deficit_in_rs", total_income + total_expenditure);
+	frm.set_value(
+		"last_3_year_average_annual_surplus__deficit_in_rs",
+		total_income + total_expenditure
+	);
 }
 
 function show_update_year_dialog(frm) {
@@ -149,7 +222,10 @@ function show_update_year_dialog(frm) {
 	];
 
 	YEARLY_FIELD_GROUPS.forEach((group, gi) => {
-		dialog_fields.push({ fieldtype: "Section Break", label: __(group.section + " — enter the new year's figures") });
+		dialog_fields.push({
+			fieldtype: "Section Break",
+			label: __(group.section + " — enter the new year's figures"),
+		});
 		group.fields.forEach((f, fi) => {
 			if (fi > 0 && fi % 2 === 0) dialog_fields.push({ fieldtype: "Column Break" });
 			dialog_fields.push({
@@ -167,7 +243,10 @@ function show_update_year_dialog(frm) {
 		primary_action_label: __("Archive & Save New Year"),
 		primary_action: function (values) {
 			frappe.confirm(
-				__("This will save the current data shown above into Yearly Data history for {0}, and replace the form with the new figures you entered. Continue?", [values.financial_year]),
+				__(
+					"This will save the current data shown above into Yearly Data history for {0}, and replace the form with the new figures you entered. Continue?",
+					[values.financial_year]
+				),
 				function () {
 					let history_row = { financial_year: values.financial_year };
 					ALL_YEARLY_FIELDNAMES.forEach((fieldname) => {
@@ -194,14 +273,22 @@ function show_update_year_dialog(frm) {
 						freeze_message: __("Archiving and updating..."),
 						callback: function (r) {
 							if (!r.exc) {
-								frappe.show_alert({ message: __("Archived and updated for the new year!"), indicator: "green" }, 5);
+								frappe.show_alert(
+									{
+										message: __("Archived and updated for the new year!"),
+										indicator: "green",
+									},
+									5
+								);
 								dialog.hide();
 								frm.reload_doc();
 							} else {
 								frappe.msgprint({
 									title: __("Update Failed"),
 									indicator: "red",
-									message: __("Could not update the record. Please check permissions or try again."),
+									message: __(
+										"Could not update the record. Please check permissions or try again."
+									),
 								});
 							}
 						},

@@ -366,7 +366,14 @@ def get_deletions(filters=None):
 
 	rows = frappe.get_all(
 		"Org Sync Deletion",
-		fields=["reference_doctype", "record_name", "sent_to_central", "central_delete_error", "creation", "owner"],
+		fields=[
+			"reference_doctype",
+			"record_name",
+			"sent_to_central",
+			"central_delete_error",
+			"creation",
+			"owner",
+		],
 		order_by="creation desc",
 		limit_page_length=MAX_ROWS,
 	)
@@ -407,7 +414,10 @@ def get_pending_failed_detail(reference_doctype: str, status: str, waiting: str 
 	if reference_doctype == "Patient Claim Form":
 		fields.append("approval_status")
 
-	filters = [["pushed_to_central", "=", 0], ["central_push_error", "is", "set" if status == "Failed" else "not set"]]
+	filters = [
+		["pushed_to_central", "=", 0],
+		["central_push_error", "is", "set" if status == "Failed" else "not set"],
+	]
 	approved = _approved_prids() if reference_doctype == "Patient Registration" else set()
 	if status == "Pending" and waiting in ("ready", "awaiting"):
 		if reference_doctype == "Patient Claim Form":
@@ -464,8 +474,16 @@ def get_central_deletions(filters=None):
 	rows = frappe.get_all(
 		"Central Sync Deletion Log",
 		filters=doc_filters,
-		fields=["reference_doctype", "organization", "record_name", "deleted_at", "deleted_by",
-			"deleted_amount", "deleted_bill_amount", "amounts_recorded"],
+		fields=[
+			"reference_doctype",
+			"organization",
+			"record_name",
+			"deleted_at",
+			"deleted_by",
+			"deleted_amount",
+			"deleted_bill_amount",
+			"amounts_recorded",
+		],
 		order_by="deleted_at desc",
 		limit_page_length=MAX_ROWS,
 	)
@@ -485,7 +503,7 @@ def get_central_deletions(filters=None):
 
 
 def _reason_rollups(organization=None):
-	"""A short 'N× reason' line per (organization, doctype) for the partner
+	"""A short 'Nx reason' line per (organization, doctype) for the partner
 	organization view — the most common reason plus how many others. One
 	GROUP BY query for every organization at once (not one query per row),
 	so the page stays quick with hundreds of organizations. The full
@@ -500,12 +518,14 @@ def _reason_rollups(organization=None):
 		query = query.where(table.organization == organization)
 	grouped = {}
 	for r in query.run(as_dict=True):
-		grouped.setdefault((r.organization, r.reference_doctype), []).append((r.reason or "No reason given", r.n))
+		grouped.setdefault((r.organization, r.reference_doctype), []).append(
+			(r.reason or "No reason given", r.n)
+		)
 	out = {}
 	for key, reasons in grouped.items():
 		top_reason, top_count = max(reasons, key=lambda kv: kv[1])
 		suffix = f" (+{len(reasons) - 1} more)" if len(reasons) > 1 else ""
-		out[key] = f"{top_count}× {top_reason}{suffix}"
+		out[key] = f"{top_count}× {top_reason}{suffix}"  # noqa: RUF001
 	return out
 
 
@@ -611,7 +631,13 @@ def get_run_records(run: str) -> dict:
 			limit_page_length=MAX_ROWS,
 		):
 			sent.append(
-				{"record": d.name, "doctype": doctype, "type": label, "status": "Sent", "synced_at": d.central_pushed_at}
+				{
+					"record": d.name,
+					"doctype": doctype,
+					"type": label,
+					"status": "Sent",
+					"synced_at": d.central_pushed_at,
+				}
 			)
 
 	failed = []
@@ -619,11 +645,23 @@ def get_run_records(run: str) -> dict:
 		label = STATUS_TYPE_LABEL.get(doctype, doctype)
 		if is_delete:
 			reason = frappe.db.get_value(
-				"Org Sync Deletion", {"reference_doctype": doctype, "record_name": name}, "central_delete_error"
+				"Org Sync Deletion",
+				{"reference_doctype": doctype, "record_name": name},
+				"central_delete_error",
 			)
-			failed.append({"record": name, "doctype": "", "type": f"{label} (deletion)", "status": "Failed", "reason": reason or ""})
+			failed.append(
+				{
+					"record": name,
+					"doctype": "",
+					"type": f"{label} (deletion)",
+					"status": "Failed",
+					"reason": reason or "",
+				}
+			)
 			continue
-		current = frappe.db.get_value(doctype, name, ["pushed_to_central", "central_push_error"], as_dict=True)
+		current = frappe.db.get_value(
+			doctype, name, ["pushed_to_central", "central_push_error"], as_dict=True
+		)
 		failed.append(
 			{
 				"record": name,
@@ -631,7 +669,9 @@ def get_run_records(run: str) -> dict:
 				"type": label,
 				# What happened in this run, plus where the record stands now.
 				"status": "Failed",
-				"now": "Sent since" if current and current.pushed_to_central else ("Deleted" if not current else "Still failing"),
+				"now": "Sent since"
+				if current and current.pushed_to_central
+				else ("Deleted" if not current else "Still failing"),
 				"reason": (current or {}).get("central_push_error") or "",
 			}
 		)
@@ -652,8 +692,15 @@ def get_recent_runs():
 	return frappe.get_all(
 		"Org Sync Log",
 		fields=[
-			"name", "run_at", "status", "registrations_pushed", "claims_pushed",
-			"budgets_pushed", "disbursements_pushed", "failed_count", "summary",
+			"name",
+			"run_at",
+			"status",
+			"registrations_pushed",
+			"claims_pushed",
+			"budgets_pushed",
+			"disbursements_pushed",
+			"failed_count",
+			"summary",
 		],
 		order_by="run_at desc",
 		limit_page_length=10,

@@ -17,7 +17,7 @@ add_to_apps_screen = [
 		"logo": "/assets/nwp/logo.png",
 		"title": "NWP",
 		"route": "app/network-hospital",
-		"has_permission": "nwp.api.permission.has_app_permission"
+		"has_permission": "nwp.api.permission.has_app_permission",
 	}
 ]
 
@@ -75,7 +75,7 @@ app_include_js = "/assets/nwp/js/workspace_nav_fix.js"
 # jinja = {
 # 	"methods": "nwp.utils.jinja_methods",
 # 	"filters": "nwp.utils.jinja_filters"
-# }					
+# }
 
 # Installation
 # ------------
@@ -173,7 +173,7 @@ scheduler_events = {
 		"0 3 * * *": [
 			"nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.scheduled_recompute",
 		],
-	}
+	},
 }
 
 # Testing
@@ -287,15 +287,11 @@ fixtures = [
 	},
 	{
 		"dt": "Workspace Sidebar",
-		"filters": [
-			["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]
-		],
+		"filters": [["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]],
 	},
 	{
 		"dt": "Desktop Icon",
-		"filters": [
-			["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]
-		],
+		"filters": [["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]],
 	},
 	{
 		"dt": "Role",
@@ -372,4 +368,3 @@ fixtures = [
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-
