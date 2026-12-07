@@ -63,7 +63,7 @@ registration through `prid`.
 | 5 | `sync_date_of_discharge` | For anything other than "In Patient Service", discharge date = visit date. |
 | 6 | `sync_invoice_date` | Invoice date defaults to the discharge date. |
 | 7 | `clear_contribution_fields_for_other_side` | Zero the fields of the funding path that was not chosen. |
-| 8 | `validate_invoice_number_unique` | Invoice number must be unique per hospital. Blank and "0" are ignored. |
+| 8 | `validate_invoice_number_unique` | Invoice number must be unique per hospital. Blank and "0" are ignored. Odoo bill numbers like `INV/2026/48873` are accepted. |
 
 Note: on claims, the field `organization_copy` holds the **hospital**, and `organization` holds
 the organization.

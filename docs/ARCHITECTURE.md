@@ -64,6 +64,7 @@ No DocType is submittable.
 | HMIS Sync Log | org | One row per source per run |
 | Bahmni Patient Visit Log | org | Raw visit rows |
 | Odoo Invoice Log | org | Raw invoice rows and the computed split |
+| Odoo Return Log | org | Odoo returns (credit notes); they reduce the bill they are against |
 | Org Sync Settings (single) | both | Push settings; `is_central_site` flag |
 | Org Sync Log | org | One row per push run |
 | Org Sync Deletion | org | Queue of deletions to send |

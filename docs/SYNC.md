@@ -20,7 +20,7 @@ flowchart LR
     end
     subgraph ORG["Org site"]
       VL["Bahmni Patient Visit Log"]
-      IL["Odoo Invoice Log"]
+      IL["Odoo Invoice Log<br/>(+ Odoo Return Log)"]
       PR["Patient Registration"]
       CF["Patient Claim Form"]
       DEL["Org Sync Deletion"]
@@ -62,8 +62,11 @@ One **HMIS Sync Settings** record per hospital (System Manager only):
 | `sync_frequency`, `poll_interval_minutes`, `sync_time` | "Every N Minutes" (minimum 15) or "Daily At A Specific Time" |
 | `metabase_url`, `metabase_email`, `metabase_password` | Metabase login |
 | `patient_visit_database`, `patient_visit_query` | Bahmni query (default database `openmrs`). SQL with a `{from_date}` placeholder. |
-| `invoice_database`, `invoice_query` | Odoo query (default database `Odoo`) |
+| `patient_details_query` | Bahmni registration details (age, gender, address, registration status), used for Bill Only visits |
+| `invoice_database`, `invoice_query` | Odoo bills query (default database `Odoo`) |
+| `return_query` | Odoo returns (credit notes) query. Optional. |
 | `sync_days` / `sync_from_date` | How far back to read (default 3 days) |
+| `sync_start_date` | Nothing dated before this is ever brought in |
 | `contribution_logic` | Currently "Standard NWP Split" |
 | `nwp_discount_account_head` | Odoo account that means "APF paid this discount" |
 | `tribal_hospital_contribution_rate` | Extra hospital share for tribal patients (default 20 %) |
@@ -79,11 +82,14 @@ the others.
 
 ### What one run does (`_run_sync_for`)
 
+The order matters: returns first, then bills, then visits, then Bill Only visits, then mapping.
+
 1. Log in to Metabase (`POST /api/session`) and run native SQL through `POST /api/dataset`.
-2. **Visits** → `Bahmni Patient Visit Log` (keyed by `visit_id`). Only visits that already have a
-   matching invoice in the invoice log are kept, so on the very first run visits arrive one run later.
-3. **Invoices** → `Odoo Invoice Log` (keyed by `invoice_name`). The bill split is worked out by
-   `_standard_nwp_split`:
+2. **Returns** → `Odoo Return Log` (`sync_odoo_returns`). A return (credit note) against a bill
+   reduces that bill. A bill returned in full sets its claim to **Rejected** with a note; claims are
+   never deleted.
+3. **Bills** → `Odoo Invoice Log` (`sync_odoo_invoices`), netted against their returns. The bill
+   split is worked out by `_standard_nwp_split`:
 
    | Discount account head is… | Result |
    |---|---|
@@ -92,18 +98,28 @@ the others.
    | anything else | The hospital carries the discount |
 
    To add a new formula, add an entry to the `CONTRIBUTION_SPLIT_LOGIC` registry.
-4. **Mapping** (`map_synced_records`):
+4. **Visits** → `Bahmni Patient Visit Log` (keyed by `visit_id`). Only visits that have a matching
+   bill are kept.
+5. **Bill Only visits** (`create_bill_only_visits`). A patient who only came for medicine has an
+   Odoo bill but no Bahmni visit. For each such patient and bill date an OP visit is made from the
+   bill (visit ID = the day's first bill number, diagnosis "Pharmacy", source "Bill Only"), with
+   age, gender and address from the Patient Details Query. This runs only when both the bill and
+   visit syncs succeeded. If a real Bahmni visit arrives later, it replaces the Bill Only visit
+   (`remove_superseded_bill_only_visits`).
+6. **Mapping** (`map_synced_records`):
    - each unmapped visit → find or create a **Patient Registration** by `patient_id`;
-   - each unmapped invoice that matches a visit (invoice date inside the visit dates; on a same-day
+   - each unmapped bill that matches a visit (bill date inside the visit dates; on a same-day
      OPD/IPD clash the IPD visit wins) → create a **Patient Claim Form**. OPD/IPD map to
      Out/In Patient Service. APF path if `nwp_contribution > 0`, otherwise other donor;
-   - fill in a missing diagnosis or doctor later (`_backfill_claim_form_fields`).
-5. Write an **HMIS Sync Log** row per step (Bahmni / Odoo / Mapping) and email on failure.
+   - **edits made in the HMIS after an earlier sync** are fetched again and update the existing
+     registrations and claims.
+7. Write an **HMIS Sync Log** row per step (Odoo Returns / Odoo / Bahmni / Bill Only Visits /
+   Mapping) and email on failure. A failure in one step does not stop the others.
 
 ### Where to look when something is wrong
 
 - **HMIS Sync Log**: one row per source per run.
-- **Visit & Invoice Details** page: matched visits, invoices without a visit, rows needing manual review. Excel export.
+- **Visit & Invoice Details** page: counts, bill summary, discount by account head, and the visits and bills table with **All / Needs review / Returns** tabs. Returns show as minus rows. Excel export.
 - Reports **Daily Sync Summary** and **Visit Invoice Matching**.
 
 ---
@@ -256,7 +272,7 @@ Code: `nwp/nwp/doctype/claim_quality_flag/claim_quality_flag.py`. Runs daily at 
 | Too Many Subsidies | More than 5 approved claims for the same patient at the same hospital |
 | Duplicate Invoice Number | The same invoice number on more than one claim at a hospital |
 | Same Patient Same Visit | Same patient, hospital and visit date on more than one claim, where APF paid or bill amounts repeat |
-| Approved Missing Document | Approved without prescription or final bill (skipped for hospitals that don't share files at all) |
+| Approved Missing Document | Approved without the final bill (skipped for hospitals that don't share files at all) |
 
 Review statuses: Open, Resolved, Ignored, Ask Hospital, Suspected Fraud. A reviewer's status and
 note are never overwritten by a recompute.
