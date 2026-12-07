@@ -25,20 +25,44 @@ SET_VALUE_METHOD = "frappe.client.set_value"
 # draft claim) travels by accident just because a new field gets added to
 # either doctype later.
 REGISTRATION_FIELDS = [
-	"patient_id", "name1", "age", "gender", "village_name", "pincode",
-	"state", "district", "block", "hospital_name", "organization",
+	"patient_id",
+	"name1",
+	"age",
+	"gender",
+	"village_name",
+	"pincode",
+	"state",
+	"district",
+	"block",
+	"hospital_name",
+	"organization",
 ]
 
 CLAIM_FIELDS = [
-	"patient_id", "name1", "gender", "age", "organization", "organization_copy",
-	"type_of_service", "date_of_visit", "date_of_discharge",
-	"treating_doctor_name", "final_diagnosis",
-	"total_actual_final_bill_in_rs", "does_it_require_apf_contribution",
-	"existing_hospital_contribution", "additional_hospital_contribution",
-	"patient_contribution_yes", "apf_contribution",
-	"other_donor_contribution", "other_donor_name",
-	"invoice_date", "invoice_number", "approval_status",
-	"package_and_service", "service_and_rate",
+	"patient_id",
+	"name1",
+	"gender",
+	"age",
+	"organization",
+	"organization_copy",
+	"type_of_service",
+	"date_of_visit",
+	"date_of_discharge",
+	"treating_doctor_name",
+	"final_diagnosis",
+	"total_actual_final_bill_in_rs",
+	"does_it_require_apf_contribution",
+	"existing_hospital_contribution",
+	"additional_hospital_contribution",
+	"patient_contribution_yes",
+	"apf_contribution",
+	"other_donor_contribution",
+	"other_donor_name",
+	"invoice_date",
+	"invoice_number",
+	"approval_status",
+	"package_and_service",
+	"service_and_rate",
 ]
 
 CLAIM_FILE_FIELDS = ["upload_prescription", "upload_final_bill"]
@@ -47,15 +71,29 @@ CLAIM_FILE_FIELDS = ["upload_prescription", "upload_final_bill"]
 # bookkeeping — meaningless on the other site, which creates its own child
 # rows with its own names when the parent is inserted/updated there.
 CHILD_ROW_META_FIELDS = {
-	"name", "parent", "parentfield", "parenttype", "idx",
-	"owner", "creation", "modified", "modified_by", "docstatus",
+	"name",
+	"parent",
+	"parentfield",
+	"parenttype",
+	"idx",
+	"owner",
+	"creation",
+	"modified",
+	"modified_by",
+	"docstatus",
 }
 
 # Budgets and disbursements have no approval workflow of their own (unlike
 # claims) — every not-yet-pushed row is eligible to push, every run.
 BUDGET_FIELDS = [
-	"hospital_name", "organization_name", "date_of_approval",
-	"financial_year", "start_date", "end_date", "grant_id", "total_budget",
+	"hospital_name",
+	"organization_name",
+	"date_of_approval",
+	"financial_year",
+	"start_date",
+	"end_date",
+	"grant_id",
+	"total_budget",
 ]
 
 DISBURSEMENT_FIELDS = ["date", "hospital_name", "organization", "disbursed_amount"]
@@ -64,7 +102,12 @@ DISBURSEMENT_FIELDS = ["date", "hospital_name", "organization", "disbursed_amoun
 # site, only what's actually arrived — this drives the separate "status
 # report" push (_push_status_report), covering all 4 synced doctypes
 # regardless of their own push mechanics.
-STATUS_DOCTYPES = ["Patient Registration", "Patient Claim Form", "Network Hospital Budget", "Budget Disbursement"]
+STATUS_DOCTYPES = [
+	"Patient Registration",
+	"Patient Claim Form",
+	"Network Hospital Budget",
+	"Budget Disbursement",
+]
 # A backlog of thousands of not-yet-approved claims is normal, not a
 # problem to enumerate in full — this caps how many individual pending/
 # failed rows travel per doctype; the summary counts (sent via the same
@@ -419,7 +462,9 @@ def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
 		if isinstance(value, list):
 			# A child table field (e.g. the claim's own Service List and
 			# Percentage rows) — only the real data fields travel across.
-			value = [{k: v for k, v in row.as_dict().items() if k not in CHILD_ROW_META_FIELDS} for row in value]
+			value = [
+				{k: v for k, v in row.as_dict().items() if k not in CHILD_ROW_META_FIELDS} for row in value
+			]
 		payload[f] = value
 
 	body = {"doctype": doctype, "source_name": name, "data": payload}
@@ -445,9 +490,7 @@ def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
 	last_error = None
 	for attempt in range(3):
 		try:
-			response = requests.post(
-				url, data=data, headers={**headers, "Connection": "close"}, timeout=30
-			)
+			response = requests.post(url, data=data, headers={**headers, "Connection": "close"}, timeout=30)
 			response.raise_for_status()
 			break
 		except requests.exceptions.HTTPError as e:
@@ -550,7 +593,9 @@ def _push_deletions(settings, notify_user, done_steps, total_steps):
 			result = response.json().get("message", {})
 			if not result.get("ok"):
 				raise Exception(result.get("error") or "Central site rejected the delete.")
-			frappe.db.set_value("Org Sync Deletion", d.name, {"sent_to_central": 1, "central_delete_error": ""})
+			frappe.db.set_value(
+				"Org Sync Deletion", d.name, {"sent_to_central": 1, "central_delete_error": ""}
+			)
 			sent += 1
 		except Exception as e:
 			frappe.db.set_value("Org Sync Deletion", d.name, "central_delete_error", str(e)[:2000])
@@ -716,7 +761,9 @@ def push_approved_records(settings=None, notify_user=None):
 	)
 	errors += disbursement_errors
 
-	pushed_deletions, done_steps, deletion_errors = _push_deletions(settings, notify_user, done_steps, total_steps)
+	pushed_deletions, done_steps, deletion_errors = _push_deletions(
+		settings, notify_user, done_steps, total_steps
+	)
 	errors += deletion_errors
 
 	_push_status_report(settings)
@@ -870,7 +917,9 @@ def _log_run(result):
 		or result["disbursements_pushed"]
 		or result["deletions_pushed"]
 	)
-	status = "Success" if not result["failed_count"] else ("Failed" if not pushed_anything else "Partial Failure")
+	status = (
+		"Success" if not result["failed_count"] else ("Failed" if not pushed_anything else "Partial Failure")
+	)
 	frappe.get_doc(
 		{
 			"doctype": "Org Sync Log",

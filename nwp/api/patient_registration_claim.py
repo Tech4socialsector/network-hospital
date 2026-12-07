@@ -131,7 +131,9 @@ def _validate_patient(values, errors):
 		if district_state and district_state != values["state"]:
 			errors.add(
 				"district",
-				_("'{0}' belongs to {1}, not {2}").format(values["district"], district_state, values["state"]),
+				_("'{0}' belongs to {1}, not {2}").format(
+					values["district"], district_state, values["state"]
+				),
 			)
 
 
@@ -204,12 +206,19 @@ def patient_claim_form(**data):
 	# same 404, so nothing about other hospitals is revealed.
 	patient_hospital = None
 	if "prid" in values:
-		patient = frappe.db.get_value(PATIENT_DOCTYPE, values["prid"], ["name", "hospital_name"], as_dict=True)
+		patient = frappe.db.get_value(
+			PATIENT_DOCTYPE, values["prid"], ["name", "hospital_name"], as_dict=True
+		)
 		if not patient or (allowed is not None and patient.hospital_name not in allowed):
 			return _error(
 				404,
 				"PATIENT_NOT_FOUND",
-				[{"field": "prid", "message": _("Patient {0} not found; send the patient first").format(values["prid"])}],
+				[
+					{
+						"field": "prid",
+						"message": _("Patient {0} not found; send the patient first").format(values["prid"]),
+					}
+				],
 			)
 		patient_hospital = patient.hospital_name
 
@@ -236,9 +245,9 @@ def patient_claim_form(**data):
 			[
 				{
 					"field": None,
-					"message": _("Claim {0} is already under NWP review ({1}); contact the NWP team to change it").format(
-						existing.name, existing.approval_status
-					),
+					"message": _(
+						"Claim {0} is already under NWP review ({1}); contact the NWP team to change it"
+					).format(existing.name, existing.approval_status),
 				}
 			],
 		)
@@ -370,7 +379,9 @@ def _validate_claim(values, errors, patient_hospital):
 	errors.exists(values, "treating_doctor_name", "Doctor")
 
 	if "service_and_rate" in values:
-		values["service_and_rate"] = _validate_service_rows(values["service_and_rate"], patient_hospital, errors)
+		values["service_and_rate"] = _validate_service_rows(
+			values["service_and_rate"], patient_hospital, errors
+		)
 
 
 # Complete-claim validation: funder and amount rules on saved values + this request together.
@@ -386,19 +397,24 @@ def _validate_merged_claim(doc):
 	if paid > total:
 		errors.add(
 			"patient_contribution_yes",
-			_("patient_contribution_yes + additional_hospital_contribution ({0}) is more than the total bill ({1})").format(
-				paid, total
-			),
+			_(
+				"patient_contribution_yes + additional_hospital_contribution ({0}) is more than the total bill ({1})"
+			).format(paid, total),
 		)
 
 	if funded == "Yes" and _use_agreed_rate_model():
 		agreed = cint(doc.total_bill_at_apf_agreed_rates_mou)
 		if not agreed:
-			errors.add("total_bill_at_apf_agreed_rates_mou", _("Required when does_it_require_apf_contribution is Yes"))
+			errors.add(
+				"total_bill_at_apf_agreed_rates_mou",
+				_("Required when does_it_require_apf_contribution is Yes"),
+			)
 		elif agreed > total:
 			errors.add(
 				"total_bill_at_apf_agreed_rates_mou",
-				_("NWP agreed-rate bill ({0}) cannot be more than the total bill ({1})").format(agreed, total),
+				_("NWP agreed-rate bill ({0}) cannot be more than the total bill ({1})").format(
+					agreed, total
+				),
 			)
 		elif paid > agreed:
 			errors.add(
@@ -443,7 +459,9 @@ def _validate_service_rows(rows, patient_hospital, errors):
 		service_hospital = frappe.db.get_value("Service List and Rates", service, "hospital_name")
 		if not service_hospital or (patient_hospital and service_hospital != patient_hospital):
 			# Same message whether the service is unknown or another hospital's, so nothing leaks.
-			errors.add(f"{field}.service", _("'{0}' is not an agreed service for this hospital").format(service))
+			errors.add(
+				f"{field}.service", _("'{0}' is not an agreed service for this hospital").format(service)
+			)
 			continue
 
 		clean_rows.append({"service": service, "procedure": procedure.strip() if procedure else procedure})
@@ -476,10 +494,14 @@ def _lock(key):
 	could not be taken, else None."""
 	if frappe.db.db_type != "mariadb":
 		return None
-	name = "hmis_api_" + hashlib.md5(key.encode()).hexdigest()  # MariaDB lock names are limited to 64 characters
+	name = (
+		"hmis_api_" + hashlib.md5(key.encode()).hexdigest()
+	)  # MariaDB lock names are limited to 64 characters
 	if not frappe.db.sql("SELECT GET_LOCK(%s, 10)", name)[0][0]:
 		return _error(
-			409, "BUSY", [{"field": None, "message": _("This record is being saved by another request; retry shortly")}]
+			409,
+			"BUSY",
+			[{"field": None, "message": _("This record is being saved by another request; retry shortly")}],
 		)
 
 	# Start a fresh transaction, so this request sees what the request that held the lock before
@@ -531,7 +553,9 @@ def _clean(data, writable, errors):
 			continue
 		# A list or object in a single-value field would be read as a database filter; only
 		# service_and_rate may be a list.
-		if key != "service_and_rate" and (isinstance(value, bool) or not isinstance(value, (str, int, float))):
+		if key != "service_and_rate" and (
+			isinstance(value, bool) or not isinstance(value, (str, int, float))
+		):
 			errors.add(key, _("Must be text or a number"))
 			continue
 		values[key] = value

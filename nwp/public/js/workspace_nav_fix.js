@@ -6,11 +6,19 @@
 // already sitting on) and only rewrites our own sidebar links to match.
 (function () {
 	const NWP_APP = "nwp";
-	const NWP_SLUGS = ["network-hospital", "master", "budget-summary", "view-dashboard", "nwp-dashboard"];
+	const NWP_SLUGS = [
+		"network-hospital",
+		"master",
+		"budget-summary",
+		"view-dashboard",
+		"nwp-dashboard",
+	];
 
 	function nested_prefix_active() {
 		let parts = window.location.pathname.replace(/^\/+|\/+$/g, "").split("/");
-		return parts.length > 2 && (parts[0] === "desk" || parts[0] === "app") && parts[1] === NWP_APP;
+		return (
+			parts.length > 2 && (parts[0] === "desk" || parts[0] === "app") && parts[1] === NWP_APP
+		);
 	}
 
 	function rewrite_path(path) {
@@ -27,7 +35,8 @@
 	}
 
 	function apply_patch() {
-		if (!(frappe.ui && frappe.ui.sidebar_item && frappe.ui.sidebar_item.TypeLink)) return false;
+		if (!(frappe.ui && frappe.ui.sidebar_item && frappe.ui.sidebar_item.TypeLink))
+			return false;
 
 		const proto = frappe.ui.sidebar_item.TypeLink.prototype;
 		if (proto.get_path.__nwp_patched) return true;

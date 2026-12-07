@@ -17,7 +17,7 @@ add_to_apps_screen = [
 		"logo": "/assets/nwp/logo.png",
 		"title": "NWP",
 		"route": "app/network-hospital",
-		"has_permission": "nwp.api.permission.has_app_permission"
+		"has_permission": "nwp.api.permission.has_app_permission",
 	}
 ]
 
@@ -75,7 +75,7 @@ app_include_js = "/assets/nwp/js/workspace_nav_fix.js"
 # jinja = {
 # 	"methods": "nwp.utils.jinja_methods",
 # 	"filters": "nwp.utils.jinja_filters"
-# }					
+# }
 
 # Installation
 # ------------
@@ -173,7 +173,7 @@ scheduler_events = {
 		"0 3 * * *": [
 			"nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.scheduled_recompute",
 		],
-	}
+	},
 }
 
 # Testing
@@ -287,19 +287,27 @@ fixtures = [
 	},
 	{
 		"dt": "Workspace Sidebar",
-		"filters": [
-			["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]
-		],
+		"filters": [["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]],
 	},
 	{
 		"dt": "Desktop Icon",
-		"filters": [
-			["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]
-		],
+		"filters": [["name", "in", ["Network Hospital", "Master", "Budget Summary", "View Dashboard"]]],
 	},
 	{
 		"dt": "Role",
 		"filters": [["name", "in", ["NWP Data Entry", "NWP Approver"]]],
+	},
+	# Statuses the code relies on: every new Patient Claim Form defaults to
+	# "Pending for approval" / "Claim form partially filled", and approval
+	# logic checks for "Approved". Without these a fresh site cannot save a
+	# claim. Other statuses can still be added from the Desk.
+	{
+		"dt": "Approve Status",
+		"filters": [["name", "in", ["Approved", "Pending for approval"]]],
+	},
+	{
+		"dt": "Document Status",
+		"filters": [["name", "in", ["Claim form partially filled"]]],
 	},
 	# Default assessment question set, so every fresh install keeps a
 	# starting question list out of the box. Assessment Question must import
@@ -360,4 +368,3 @@ fixtures = [
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

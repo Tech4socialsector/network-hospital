@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 
 import frappe
 import requests
-from frappe import _
 import urllib3
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_time, getdate, now_datetime, time_diff_in_seconds
 
@@ -126,7 +126,7 @@ def _native_query(url, token, db_id, sql, limit=None):
 		frappe.throw(f"Metabase query failed: {result.get('error')}")
 	data = result.get("data", {})
 	cols = [c.get("name") for c in data.get("cols", [])]
-	return [dict(zip(cols, row)) for row in data.get("rows", [])]
+	return [dict(zip(cols, row, strict=False)) for row in data.get("rows", [])]
 
 
 def _sync_from_date(settings):
@@ -256,7 +256,7 @@ def preview_bahmni_patient_details(settings_name: str, patient_id: str):
 
 
 @frappe.whitelist()
-def preview_bahmni_patient_visits(settings_name):
+def preview_bahmni_patient_visits(settings_name: str):
 	"""Read-only — runs this hospital's own patient+visit query with
 	LIMIT 1 through its Metabase so the actual column values can be
 	checked. Writes nothing."""
@@ -272,7 +272,7 @@ def preview_bahmni_patient_visits(settings_name):
 
 
 @frappe.whitelist()
-def preview_odoo_invoices(settings_name):
+def preview_odoo_invoices(settings_name: str):
 	"""Read-only — runs this hospital's own invoice query with LIMIT 1
 	through its Metabase. Writes nothing."""
 	frappe.only_for("System Manager")
@@ -300,7 +300,9 @@ def _sanitize_for_doctype(doctype, row):
 	column type rejects outright.
 	"""
 	meta = frappe.get_meta(doctype)
-	numeric_fields = {df.fieldname for df in meta.fields if df.fieldtype in ("Int", "Float", "Currency", "Check", "Percent")}
+	numeric_fields = {
+		df.fieldname for df in meta.fields if df.fieldtype in ("Int", "Float", "Currency", "Check", "Percent")
+	}
 	date_fields = {df.fieldname for df in meta.fields if df.fieldtype == "Date"}
 	out = {}
 	for k, v in row.items():
@@ -340,7 +342,9 @@ def _upsert_log(doctype, name, values):
 	fields = [k for k in values if meta.has_field(k)]
 	current = frappe.db.get_value(doctype, name, fields, as_dict=True) or {}
 	changed = {
-		k: values[k] for k in fields if not _same_value(meta.get_field(k).fieldtype, current.get(k), values[k])
+		k: values[k]
+		for k in fields
+		if not _same_value(meta.get_field(k).fieldtype, current.get(k), values[k])
 	}
 	if not changed:
 		return "unchanged", {}
@@ -423,7 +427,9 @@ def sync_bahmni_patient_visits(url, token, settings, changes=None):
 		if _before_sync_start(settings, row.get("date_of_visit"), row.get("date_of_discharge")):
 			continue
 
-		if not _visit_has_invoice(row.get("patient_id"), row.get("date_of_visit"), row.get("date_of_discharge")):
+		if not _visit_has_invoice(
+			row.get("patient_id"), row.get("date_of_visit"), row.get("date_of_discharge")
+		):
 			continue
 
 		row = _sanitize_for_doctype("Bahmni Patient Visit Log", row)
@@ -539,7 +545,9 @@ def refresh_bill_only_patients(url, token, settings, changes=None):
 		patient = patients.get(v.patient_id)
 		if not patient:
 			continue
-		values = {f: patient.get(f) for f in PATIENT_FIELDS if f != "age" and patient.get(f) not in (None, "")}
+		values = {
+			f: patient.get(f) for f in PATIENT_FIELDS if f != "age" and patient.get(f) not in (None, "")
+		}
 		result, changed = _upsert_log("Bahmni Patient Visit Log", v.name, values)
 		updated += result == "updated"
 		_note_visit_change(changes, v.name, v.patient_id, changed)
@@ -556,7 +564,14 @@ def refresh_bill_split_for_status_changes(settings, changes):
 	bills = frappe.get_all(
 		"Odoo Invoice Log",
 		filters={"patient_id": ["in", list(changes.status_patients)]},
-		fields=["name", "patient_id", "total_bill", "patient_contribution", "discount_amount", "discount_account_head"],
+		fields=[
+			"name",
+			"patient_id",
+			"total_bill",
+			"patient_contribution",
+			"discount_amount",
+			"discount_account_head",
+		],
 	)
 	updated = 0
 	for bill in bills:
@@ -574,7 +589,7 @@ def refresh_bill_split_for_status_changes(settings, changes):
 				settings, bill, flt(bill.total_bill), flt(bill.patient_contribution), account_head, is_tribal
 			)
 		)
-		result, changed = _upsert_log("Odoo Invoice Log", bill.name, values)
+		_result, changed = _upsert_log("Odoo Invoice Log", bill.name, values)
 		if changed:
 			updated += 1
 			changes.bills.add(bill.name)
@@ -639,7 +654,9 @@ def _standard_nwp_split(settings, row, total_bill, patient_contribution, account
 		tribal_rate = (flt(settings.tribal_hospital_contribution_rate) or 0) / 100
 		hospital_additional_contribution = flt(total_bill * tribal_rate, 2) if is_tribal else 0
 		result["hospital_additional_contribution"] = hospital_additional_contribution
-		result["nwp_contribution"] = flt(total_bill - patient_contribution - hospital_additional_contribution, 2)
+		result["nwp_contribution"] = flt(
+			total_bill - patient_contribution - hospital_additional_contribution, 2
+		)
 	elif other_donor_name:
 		result["other_donor_contribution"] = flt(row.get("discount_amount"))
 		result["other_donor_name"] = other_donor_name
@@ -751,7 +768,11 @@ def _bill_split(settings, row):
 	account_head = (row.get("discount_account_head") or "").strip()
 	is_tribal = (row.get("bahmni_registration_status") or "").strip().lower() == "tribal"
 	row["patient_contribution"] = patient_contribution
-	row.update(_calculate_contribution_split(settings, row, total_bill, patient_contribution, account_head, is_tribal))
+	row.update(
+		_calculate_contribution_split(
+			settings, row, total_bill, patient_contribution, account_head, is_tribal
+		)
+	)
 	return row
 
 
@@ -768,8 +789,13 @@ def apply_returns_to_bills(settings, bill_names, changes=None):
 		"Odoo Invoice Log",
 		filters={"name": ["in", list(bill_names)]},
 		fields=[
-			"name", "total_bill", "discount_amount", "returned_amount", "returned_discount",
-			"discount_account_head", "bahmni_registration_status",
+			"name",
+			"total_bill",
+			"discount_amount",
+			"returned_amount",
+			"returned_discount",
+			"discount_account_head",
+			"bahmni_registration_status",
 		],
 	):
 		row = frappe._dict(bill)
@@ -777,7 +803,7 @@ def apply_returns_to_bills(settings, bill_names, changes=None):
 		row.discount_amount = flt(bill.discount_amount) + flt(bill.returned_discount)
 		_bill_split(settings, _net_of_returns(row, returns.get(bill.name)))
 		values = {k: row[k] for k in row if k not in ("name",)}
-		result, changed = _upsert_log("Odoo Invoice Log", bill.name, values)
+		_result, changed = _upsert_log("Odoo Invoice Log", bill.name, values)
 		if changed:
 			updated += 1
 			if changes is not None:
@@ -844,7 +870,7 @@ def sync_odoo_invoices(url, token, settings, changes=None):
 
 
 @frappe.whitelist()
-def test_metabase_connection(settings_name):
+def test_metabase_connection(settings_name: str):
 	frappe.only_for("System Manager")
 	settings = frappe.get_doc("HMIS Sync Settings", settings_name)
 
@@ -883,7 +909,7 @@ def _log_run(settings, source, status, fetched=0, created=0, updated=0, error=No
 
 
 @frappe.whitelist()
-def run_now(settings_name=None):
+def run_now(settings_name: str | None = None):
 	frappe.only_for("System Manager")
 	return scheduled_sync(manual=True, settings_name=settings_name)
 
@@ -982,7 +1008,9 @@ def _run_sync_for(settings):
 	try:
 		fetched, created, updated = sync_bahmni_patient_visits(url, token, settings, changes)
 		_log_run(settings, "Bahmni", "Success", fetched, created, updated)
-		summary_lines.append(f"Bahmni Patient Visit Log: {fetched} fetched, {created} created, {updated} updated")
+		summary_lines.append(
+			f"Bahmni Patient Visit Log: {fetched} fetched, {created} created, {updated} updated"
+		)
 		settings.db_set("last_bahmni_sync_on", now_datetime())
 		bahmni_ok = True
 	except Exception:
@@ -1013,14 +1041,20 @@ def _run_sync_for(settings):
 	try:
 		from nwp.nwp.page.visit_invoice_details.visit_invoice_details import map_synced_records
 
-		organization = frappe.db.get_value("Hospital With Organization", settings.hospital_name, "organization")
+		organization = frappe.db.get_value(
+			"Hospital With Organization", settings.hospital_name, "organization"
+		)
 		refresh_bill_split_for_status_changes(settings, changes)
 		result = map_synced_records(settings.hospital_name, organization, changes)
 		_log_run(settings, "Mapping", "Success", updated=result.claims_updated + result.registrations_updated)
 		summary_lines.append(
 			f"Edits from HMIS: {result.claims_updated} claims and "
 			f"{result.registrations_updated} registrations updated"
-			+ (f", {result.duplicates_rejected} duplicate claims rejected" if result.duplicates_rejected else "")
+			+ (
+				f", {result.duplicates_rejected} duplicate claims rejected"
+				if result.duplicates_rejected
+				else ""
+			)
 			+ (f", {len(result.errors)} could not be saved — see HMIS Sync Log" if result.errors else "")
 		)
 		if result.errors:

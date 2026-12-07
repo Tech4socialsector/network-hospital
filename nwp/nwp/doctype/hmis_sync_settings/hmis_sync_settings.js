@@ -23,8 +23,18 @@ frappe.ui.form.on("HMIS Sync Settings", {
 			});
 		});
 
-		add_preview_button(frm, __("Preview Patient Visits"), "preview_bahmni_patient_visits", __("Metabase — Sample Patient Visit Row"));
-		add_preview_button(frm, __("Preview Invoices"), "preview_odoo_invoices", __("Metabase — Sample Invoice Row"));
+		add_preview_button(
+			frm,
+			__("Preview Patient Visits"),
+			"preview_bahmni_patient_visits",
+			__("Metabase — Sample Patient Visit Row")
+		);
+		add_preview_button(
+			frm,
+			__("Preview Invoices"),
+			"preview_odoo_invoices",
+			__("Metabase — Sample Invoice Row")
+		);
 
 		frm.add_custom_button(__("Preview Patient Details"), () => {
 			if (frm.is_dirty()) {
@@ -42,7 +52,14 @@ frappe.ui.form.on("HMIS Sync Settings", {
 							if (!r.message) return;
 							const d = new frappe.ui.Dialog({
 								title: __("Metabase — Patient Details"),
-								fields: [{ fieldtype: "Code", fieldname: "preview", options: "JSON", read_only: 1 }],
+								fields: [
+									{
+										fieldtype: "Code",
+										fieldname: "preview",
+										options: "JSON",
+										read_only: 1,
+									},
+								],
 							});
 							d.set_value("preview", JSON.stringify(r.message, null, 2));
 							d.show();
@@ -92,7 +109,9 @@ function add_preview_button(frm, label, method_name, dialog_title) {
 				if (!r.message) return;
 				const d = new frappe.ui.Dialog({
 					title: dialog_title,
-					fields: [{ fieldtype: "Code", fieldname: "preview", options: "JSON", read_only: 1 }],
+					fields: [
+						{ fieldtype: "Code", fieldname: "preview", options: "JSON", read_only: 1 },
+					],
 				});
 				d.set_value("preview", JSON.stringify(r.message, null, 2));
 				d.show();

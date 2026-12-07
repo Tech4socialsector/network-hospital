@@ -96,7 +96,7 @@ def _query_rows(filters):
 	# report entirely rather than flagged. Only a visit with NO invoice at
 	# all (of any discount_method) is a genuine "needs manual review" case.
 	visit_conditions.append(
-		f"""(
+		"""(
 			oi.invoice_name IS NOT NULL
 			OR NOT EXISTS (
 				SELECT 1 FROM `tabOdoo Invoice Log` any_oi
@@ -146,7 +146,9 @@ def _query_rows(filters):
 		]
 		orphan_values = {}
 		if patient_id:
-			orphan_conditions.append(f"(oi.patient_id LIKE %(patient_id)s OR {ORPHAN_PATIENT_NAME} LIKE %(patient_id)s)")
+			orphan_conditions.append(
+				f"(oi.patient_id LIKE %(patient_id)s OR {ORPHAN_PATIENT_NAME} LIKE %(patient_id)s)"
+			)
 			orphan_values["patient_id"] = f"%{patient_id}%"
 		if registration_status:
 			orphan_conditions.append(
@@ -190,7 +192,9 @@ def _query_rows(filters):
 	matched_rows = _keep_one_visit_per_bill(matched_rows)
 	_mark_still_admitted(orphan_rows)
 	# Returns have no visit type, diagnosis or account head to filter on.
-	return_rows = [] if (treatment_category or diagnosis or discount_account_head) else _medicine_return_rows(filters)
+	return_rows = (
+		[] if (treatment_category or diagnosis or discount_account_head) else _medicine_return_rows(filters)
+	)
 	rows = list(matched_rows) + list(orphan_rows) + return_rows
 	for r in rows:
 		_add_claim_calculation(r)
@@ -337,8 +341,13 @@ def _attach_returns_to_visits(rows):
 		"Bahmni Patient Visit Log",
 		filters={"patient_id": ["in", patient_ids or [""]]},
 		fields=[
-			"visit_id", "patient_id", "treatment_category", "date_of_visit", "date_of_discharge",
-			"visit_status", "source",
+			"visit_id",
+			"patient_id",
+			"treatment_category",
+			"date_of_visit",
+			"date_of_discharge",
+			"visit_status",
+			"source",
 		],
 		order_by="date_of_visit desc",
 	):
@@ -360,6 +369,7 @@ def _attach_returns_to_visits(rows):
 		r.date_of_visit = v.date_of_visit if v else None
 		r.date_of_discharge = v.date_of_discharge if v else None
 		r.source = v.source if v else None
+
 
 def _filter_status(rows, status):
 	match = STATUS_FILTERS.get((status or "").strip())
@@ -722,7 +732,9 @@ def _keep_one_visit_per_bill(rows):
 	for i, r in enumerate(rows):
 		if not r.get("invoice_name"):
 			continue
-		rank = _visit_rank(r.get("treatment_category"), r.get("source"), r.get("date_of_visit"), r.get("visit_id"))
+		rank = _visit_rank(
+			r.get("treatment_category"), r.get("source"), r.get("date_of_visit"), r.get("visit_id")
+		)
 		if r.invoice_name not in best or rank < best[r.invoice_name][0]:
 			best[r.invoice_name] = (rank, i)
 	keep = {i for _rank, i in best.values()}
@@ -873,7 +885,9 @@ def _reject_duplicate_claims(errors):
 		service = TYPE_OF_SERVICE_MAP.get(visit.treatment_category)
 
 		def preference(c):
-			from_this_visit = str(c.date_of_visit) == str(visit.date_of_visit) and c.type_of_service == service
+			from_this_visit = (
+				str(c.date_of_visit) == str(visit.date_of_visit) and c.type_of_service == service
+			)
 			return (c.approval_status != "Approved", not from_this_visit, c.creation)
 
 		keep = min(claims, key=preference)
@@ -1055,7 +1069,9 @@ def _link_claims_to_bills():
 		as_dict=True,
 	)
 	for row in rows:
-		frappe.db.set_value("Patient Claim Form", row.pcf_name, "invoice_number", row.bill, update_modified=False)
+		frappe.db.set_value(
+			"Patient Claim Form", row.pcf_name, "invoice_number", row.bill, update_modified=False
+		)
 
 
 def _refresh_claims_from_replaced_bill_only_visits():

@@ -1,47 +1,41 @@
 # Branching strategy
 
-This app is maintained against two Frappe major versions in parallel:
+This app targets Frappe v16 only.
 
-| Branch       | Frappe version      | Python           |
-|--------------|----------------------|------------------|
-| `main`       | `>=16.0.0,<17.0.0`   | `>=3.14`         |
-| `version-15` | `>=15.0.0,<16.0.0`   | `>=3.10,<3.13`   |
+| Branch    | Purpose                                   | Frappe version     |
+|-----------|-------------------------------------------|--------------------|
+| `develop` | Day-to-day work. Deployed to UAT.         | `>=16.0.0,<17.0.0` |
+| `main`    | Released code. Deployed to production.    | `>=16.0.0,<17.0.0` |
 
-`main` is the primary line (targeting the current Frappe v16) — new features
-and fixes land there first. `version-15` carries the same app logic, adapted
-only where Frappe v15's older APIs or Python floor require it.
+```
+develop ──(pull request)──► main
+ daily work, UAT             releases, production
+```
 
-There is no separate `version-16` branch — `main` fills that role, since
-duplicating it under another name would just mean maintaining two identical
-branches.
+## Rules
 
-## What differs between the branches
+1. Commit and push all work to `develop`. Never commit directly to `main`.
+2. When `develop` is ready to release, open a pull request from `develop` into `main`.
+3. Wait for CI (tests and linters) to pass, then merge with **Create a merge commit**.
+   Do not use squash or rebase merges. They give `main` different commits from
+   `develop` and cause false conflicts on later pull requests.
+4. Run `git pull --rebase` before you start work, to avoid "Merge branch ..." commits.
+5. If an urgent fix has to go straight to `main`, merge `main` back into `develop` afterwards.
 
-Only these files are allowed to differ between `version-15` and `version-16`,
-and the difference is permanent (never cherry-pick these specific commits
-across):
+## Commit messages
 
-- `pyproject.toml` — `[tool.bench.frappe-dependencies]` version pin,
-  `requires-python`, `[tool.ruff] target-version`
-- `.github/workflows/ci.yml` — push-trigger branch name, concurrency group
-  name, `python-version`, `bench init --frappe-branch ...`
-- `.github/workflows/linter.yml` — `python-version`
-- `README.md` — `bench get-app ... --branch ...` install instructions
+Use the format `type: short description`. A commit-msg hook in `.pre-commit-config.yaml`
+checks this after you run `pre-commit install`.
 
-Everything else (app code, doctypes, fixtures, tests) should stay identical
-across both branches.
+| Type       | Use for                                  |
+|------------|------------------------------------------|
+| `feat`     | a new feature or screen                  |
+| `fix`      | a bug fix                                |
+| `refactor` | restructuring without behaviour change   |
+| `perf`     | speed improvement                        |
+| `test`     | adding or fixing tests                   |
+| `docs`     | documentation                            |
+| `ci`       | GitHub Actions / workflows               |
+| `chore`    | anything else (dependencies, cleanup)    |
 
-## Keeping the branches in sync
-
-1. Land feature/bugfix work on `main` first.
-2. Cherry-pick each commit onto `version-15`:
-   ```bash
-   git checkout version-15
-   git cherry-pick <commit-sha>
-   ```
-3. If a change relies on a Frappe v16-only API, adapt it in the cherry-picked
-   commit on `version-15` instead of skipping it silently — otherwise the
-   branches quietly diverge in behavior, not just in supported-version
-   metadata.
-4. When Frappe v17 ships, branch a new `version-15`-style compatibility
-   branch off `main` for whichever version `main` has moved past by then.
+Examples: `feat: add duplicate invoice check`, `fix(sync): retry failed org sync`.

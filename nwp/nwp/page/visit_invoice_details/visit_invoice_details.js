@@ -1,51 +1,56 @@
-frappe.pages['visit-invoice-details'].on_page_load = function (wrapper) {
+frappe.pages["visit-invoice-details"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
-		title: __('Visit & Invoice Details'),
+		title: __("Visit & Invoice Details"),
 		single_column: true,
 	});
 	new VisitInvoiceDetails(page);
 };
 
-const VID_METHOD = 'nwp.nwp.page.visit_invoice_details.visit_invoice_details';
+const VID_METHOD = "nwp.nwp.page.visit_invoice_details.visit_invoice_details";
 const VID_PAGE_SIZE = 50;
-const VID_NO_STATUS = '__none__';
+const VID_NO_STATUS = "__none__";
 const VID_HEADS_SHOWN = 8; // account heads shown before "Show all"
 
-const vid_esc = (v) => frappe.utils.escape_html(v === null || v === undefined ? '' : String(v));
-const vid_num = (v) => (cint(v) || 0).toLocaleString('en-IN');
-const vid_money = (v) => (v === null || v === undefined || v === '' ? '' : format_currency(flt(v), null, 0));
-const vid_date = (v) => (v ? frappe.datetime.str_to_user(String(v).slice(0, 10)) : '');
+const vid_esc = (v) => frappe.utils.escape_html(v === null || v === undefined ? "" : String(v));
+const vid_num = (v) => (cint(v) || 0).toLocaleString("en-IN");
+const vid_money = (v) =>
+	v === null || v === undefined || v === "" ? "" : format_currency(flt(v), null, 0);
+const vid_date = (v) => (v ? frappe.datetime.str_to_user(String(v).slice(0, 10)) : "");
 const vid_pct = (part, whole) => (flt(whole) ? Math.round((flt(part) * 100) / flt(whole)) : 0);
 
 const VID_STATUS_TABS = [
-	{ value: '', label: __('All rows'), tone: 'neutral' },
-	{ value: 'review', label: __('Needs review'), tone: 'amber' },
-	{ value: 'returns', label: __('Returns'), tone: 'red' },
+	{ value: "", label: __("All rows"), tone: "neutral" },
+	{ value: "review", label: __("Needs review"), tone: "amber" },
+	{ value: "returns", label: __("Returns"), tone: "red" },
 ];
 
 const VID_DATE_PRESETS = [
-	{ value: 'all', label: __('All dates') },
-	{ value: 'today', label: __('Today') },
-	{ value: 'this_week', label: __('This week') },
-	{ value: 'this_month', label: __('This month') },
-	{ value: 'last_month', label: __('Last month') },
+	{ value: "all", label: __("All dates") },
+	{ value: "today", label: __("Today") },
+	{ value: "this_week", label: __("This week") },
+	{ value: "this_month", label: __("This month") },
+	{ value: "last_month", label: __("Last month") },
 ];
 
 // One colour per payer, used the same way everywhere on the page (money
 // bar, account-head bars, table column headings). Status colours are kept
 // apart: amber = needs review, red = returns.
-const VID_PATIENT_COLOUR = 'var(--gray-400, #98a2b3)';
-const VID_PATIENT_PAID_COLOUR = '#f79009'; // orange: what patients paid
-const VID_NWP_COLOUR = 'var(--blue-500, #2e90fa)';
-const VID_HOSPITAL_COLOUR = 'var(--green-500, #12b76a)';
-const VID_HOSPITAL_DEFAULT_COLOUR = '#0d9488'; // teal: hospital's default share
-const VID_DONOR_COLOURS = ['var(--purple-500, #7a5af8)', 'var(--cyan-500, #06aed4)', 'var(--pink-500, #ee46bc)'];
+const VID_PATIENT_COLOUR = "var(--gray-400, #98a2b3)";
+const VID_PATIENT_PAID_COLOUR = "#f79009"; // orange: what patients paid
+const VID_NWP_COLOUR = "var(--blue-500, #2e90fa)";
+const VID_HOSPITAL_COLOUR = "var(--green-500, #12b76a)";
+const VID_HOSPITAL_DEFAULT_COLOUR = "#0d9488"; // teal: hospital's default share
+const VID_DONOR_COLOURS = [
+	"var(--purple-500, #7a5af8)",
+	"var(--cyan-500, #06aed4)",
+	"var(--pink-500, #ee46bc)",
+];
 
 class VisitInvoiceDetails {
 	constructor(page) {
 		this.page = page;
-		this.state = { status: '', date_preset: 'all', start: 0, all_heads: false };
+		this.state = { status: "", date_preset: "all", start: 0, all_heads: false };
 		this.request_id = 0;
 		this.add_style();
 		this.make_layout();
@@ -58,13 +63,15 @@ class VisitInvoiceDetails {
 	// ---------------------------------------------------------------- layout
 
 	make_layout() {
-		this.page.set_primary_action(__('Export to Excel'), () => this.export_rows(), 'download');
-		this.page.add_inner_button(__('Refresh'), () => this.refresh());
+		this.page.set_primary_action(__("Export to Excel"), () => this.export_rows(), "download");
+		this.page.add_inner_button(__("Refresh"), () => this.refresh());
 
-		const field = (label, control, cls = '') =>
+		const field = (label, control, cls = "") =>
 			`<label class="vid-field ${cls}"><span>${label}</span>${control}</label>`;
 		const select = (name) =>
-			`<select class="form-control" data-filter="${name}"><option value="">${__('All')}</option></select>`;
+			`<select class="form-control" data-filter="${name}"><option value="">${__(
+				"All"
+			)}</option></select>`;
 
 		this.$root = $(`
 			<div class="vid-page">
@@ -73,29 +80,35 @@ class VisitInvoiceDetails {
 					<div class="vid-context"></div>
 				</div>
 
-				<section class="vid-card vid-filters" aria-label="${__('Filters')}">
+				<section class="vid-card vid-filters" aria-label="${__("Filters")}">
 					<div class="vid-filter-row">
 						${field(
-							__('Period'),
+							__("Period"),
 							`<select class="form-control vid-period">
-								${VID_DATE_PRESETS.map((p) => `<option value="${p.value}">${p.label}</option>`).join('')}
-								<option value="custom" hidden>${__('Custom dates')}</option>
+								${VID_DATE_PRESETS.map((p) => `<option value="${p.value}">${p.label}</option>`).join("")}
+								<option value="custom" hidden>${__("Custom dates")}</option>
 							</select>`
 						)}
-						<div class="vid-field vid-field-date" title="${__('Visit date (bill date for bills without a visit)')}">
-							<span>${__('From')}</span><div class="vid-date-from"></div>
+						<div class="vid-field vid-field-date" title="${__(
+							"Visit date (bill date for bills without a visit)"
+						)}">
+							<span>${__("From")}</span><div class="vid-date-from"></div>
 						</div>
-						<div class="vid-field vid-field-date" title="${__('Visit date (bill date for bills without a visit)')}">
-							<span>${__('To')}</span><div class="vid-date-to"></div>
+						<div class="vid-field vid-field-date" title="${__(
+							"Visit date (bill date for bills without a visit)"
+						)}">
+							<span>${__("To")}</span><div class="vid-date-to"></div>
 						</div>
 						${field(
-							__('Patient'),
-							`<input type="search" class="form-control" data-filter="patient_id" placeholder="${__('ID or name')}">`,
-							'vid-field-search'
+							__("Patient"),
+							`<input type="search" class="form-control" data-filter="patient_id" placeholder="${__(
+								"ID or name"
+							)}">`,
+							"vid-field-search"
 						)}
-						${field(__('Visit type'), select('treatment_category'))}
-						${field(__('Registration status'), select('registration_status'))}
-						${field(__('Account head'), select('discount_account_head'), 'vid-field-wide')}
+						${field(__("Visit type"), select("treatment_category"))}
+						${field(__("Registration status"), select("registration_status"))}
+						${field(__("Account head"), select("discount_account_head"), "vid-field-wide")}
 					</div>
 					<div class="vid-chips"></div>
 				</section>
@@ -109,41 +122,51 @@ class VisitInvoiceDetails {
 
 				<section class="vid-card vid-results">
 					<div class="vid-results-head">
-						<div class="vid-results-title">${__('Visits and bills')}</div>
+						<div class="vid-results-title">${__("Visits and bills")}</div>
 						<div class="vid-results-tools">
 							<div class="vid-tabs" role="tablist">
 								${VID_STATUS_TABS.map(
-									(t) => `<button type="button" role="tab" class="vid-tab vid-tab-${t.tone}" data-status="${t.value}">${t.label}</button>`
-								).join('')}
+									(t) =>
+										`<button type="button" role="tab" class="vid-tab vid-tab-${t.tone}" data-status="${t.value}">${t.label}</button>`
+								).join("")}
 							</div>
-							<button type="button" class="btn btn-default btn-sm vid-fullscreen-btn">${__('Full screen')}</button>
+							<button type="button" class="btn btn-default btn-sm vid-fullscreen-btn">${__(
+								"Full screen"
+							)}</button>
 						</div>
 					</div>
-					<div class="vid-results-note">${__('One row per bill. Click a visit, bill or return number to open it in a new tab.')}</div>
+					<div class="vid-results-note">${__(
+						"One row per bill. Click a visit, bill or return number to open it in a new tab."
+					)}</div>
 					<div class="vid-table-wrap"></div>
 					<div class="vid-pager"></div>
 				</section>
 			</div>
 		`).appendTo(this.page.body);
 
-		this.$scope = this.$root.find('.vid-scope');
-		this.$context = this.$root.find('.vid-context');
-		this.$chips = this.$root.find('.vid-chips');
-		this.$kpis = this.$root.find('.vid-kpis');
-		this.$money = this.$root.find('.vid-money');
-		this.$heads = this.$root.find('.vid-heads-card');
-		this.$table = this.$root.find('.vid-table-wrap');
-		this.$pager = this.$root.find('.vid-pager');
-		this.date_from = this.make_date_control('.vid-date-from');
-		this.date_to = this.make_date_control('.vid-date-to');
-		this.$table.html(`<div class="vid-skeleton-rows">${'<div class="vid-skeleton"></div>'.repeat(6)}</div>`);
+		this.$scope = this.$root.find(".vid-scope");
+		this.$context = this.$root.find(".vid-context");
+		this.$chips = this.$root.find(".vid-chips");
+		this.$kpis = this.$root.find(".vid-kpis");
+		this.$money = this.$root.find(".vid-money");
+		this.$heads = this.$root.find(".vid-heads-card");
+		this.$table = this.$root.find(".vid-table-wrap");
+		this.$pager = this.$root.find(".vid-pager");
+		this.date_from = this.make_date_control(".vid-date-from");
+		this.date_to = this.make_date_control(".vid-date-to");
+		this.$table.html(
+			`<div class="vid-skeleton-rows">${'<div class="vid-skeleton"></div>'.repeat(6)}</div>`
+		);
 		this.sync_controls();
 	}
 
 	skeleton_cards() {
-		return ['teal', 'blue', 'purple', 'ok']
-			.map((t) => `<div class="vid-count vid-tone-${t}"><div class="vid-skeleton"></div><div class="vid-skeleton vid-skeleton-big"></div></div>`)
-			.join('');
+		return ["teal", "blue", "purple", "ok"]
+			.map(
+				(t) =>
+					`<div class="vid-count vid-tone-${t}"><div class="vid-skeleton"></div><div class="vid-skeleton vid-skeleton-big"></div></div>`
+			)
+			.join("");
 	}
 
 	make_date_control(selector) {
@@ -152,11 +175,11 @@ class VisitInvoiceDetails {
 		return frappe.ui.form.make_control({
 			parent: this.$root.find(selector),
 			df: {
-				fieldtype: 'Date',
-				placeholder: __('Any'),
+				fieldtype: "Date",
+				placeholder: __("Any"),
 				change: () => {
 					if (this.setting_dates) return;
-					this.state.date_preset = 'custom';
+					this.state.date_preset = "custom";
 					this.sync_controls();
 					this.refresh();
 				},
@@ -170,49 +193,57 @@ class VisitInvoiceDetails {
 		const $r = this.$root;
 		let typing;
 
-		$r.on('input', 'input[type=search]', () => {
+		$r.on("input", "input[type=search]", () => {
 			clearTimeout(typing);
 			typing = setTimeout(() => this.refresh(), 400);
 		});
-		$r.on('change', 'select[data-filter]', () => this.refresh());
-		$r.on('change', '.vid-period', (e) => {
+		$r.on("change", "select[data-filter]", () => this.refresh());
+		$r.on("change", ".vid-period", (e) => {
 			this.apply_preset($(e.currentTarget).val()).then(() => this.refresh());
 		});
-		$r.on('click', '.vid-tab, .vid-count-action, .vid-returns-note', (e) => {
-			this.state.status = $(e.currentTarget).attr('data-status');
+		$r.on("click", ".vid-tab, .vid-count-action, .vid-returns-note", (e) => {
+			this.state.status = $(e.currentTarget).attr("data-status");
 			this.sync_controls();
 			this.refresh();
-			if (!$(e.currentTarget).hasClass('vid-tab')) this.scroll_to_table();
+			if (!$(e.currentTarget).hasClass("vid-tab")) this.scroll_to_table();
 		});
-		$r.on('click', '.vid-chip-remove', (e) => this.remove_filter($(e.currentTarget).attr('data-key')));
-		$r.on('click', '.vid-clear', () => this.clear_filters());
-		$r.on('click', '.vid-heads-toggle', () => {
+		$r.on("click", ".vid-chip-remove", (e) =>
+			this.remove_filter($(e.currentTarget).attr("data-key"))
+		);
+		$r.on("click", ".vid-clear", () => this.clear_filters());
+		$r.on("click", ".vid-heads-toggle", () => {
 			this.state.all_heads = !this.state.all_heads;
 			this.render_heads(this.last_summary);
 		});
-		$r.on('click', '.vid-pager [data-dir]', (e) => {
-			this.state.start = Math.max(0, this.state.start + cint($(e.currentTarget).attr('data-dir')) * VID_PAGE_SIZE);
+		$r.on("click", ".vid-pager [data-dir]", (e) => {
+			this.state.start = Math.max(
+				0,
+				this.state.start + cint($(e.currentTarget).attr("data-dir")) * VID_PAGE_SIZE
+			);
 			this.refresh({ keep_page: true });
 			this.scroll_to_table();
 		});
-		$r.on('click', '.vid-retry', () => this.refresh({ keep_page: true }));
-		$r.on('click', '.vid-fullscreen-btn', () => this.toggle_fullscreen());
-		$(document).on('keydown.vid', (e) => {
-			if (e.key === 'Escape' && this.$root.find('.vid-results').hasClass('vid-fullscreen')) this.toggle_fullscreen(false);
+		$r.on("click", ".vid-retry", () => this.refresh({ keep_page: true }));
+		$r.on("click", ".vid-fullscreen-btn", () => this.toggle_fullscreen());
+		$(document).on("keydown.vid", (e) => {
+			if (e.key === "Escape" && this.$root.find(".vid-results").hasClass("vid-fullscreen"))
+				this.toggle_fullscreen(false);
 		});
 	}
 
 	scroll_to_table() {
-		this.$root.find('.vid-results')[0].scrollIntoView({ block: 'start', behavior: 'smooth' });
+		this.$root.find(".vid-results")[0].scrollIntoView({ block: "start", behavior: "smooth" });
 	}
 
 	sync_controls() {
-		this.$root.find('.vid-period').val(this.state.date_preset);
-		this.$root.find('.vid-tab').each((_, el) => {
-			const on = $(el).attr('data-status') === this.state.status;
-			$(el).toggleClass('active', on).attr('aria-selected', on ? 'true' : 'false');
+		this.$root.find(".vid-period").val(this.state.date_preset);
+		this.$root.find(".vid-tab").each((_, el) => {
+			const on = $(el).attr("data-status") === this.state.status;
+			$(el)
+				.toggleClass("active", on)
+				.attr("aria-selected", on ? "true" : "false");
 		});
-		this.$root.find('.vid-count-action').toggleClass('active', this.state.status === 'review');
+		this.$root.find(".vid-count-action").toggleClass("active", this.state.status === "review");
 	}
 
 	// ---------------------------------------------------------------- filters
@@ -220,17 +251,17 @@ class VisitInvoiceDetails {
 	apply_preset(preset) {
 		const dt = frappe.datetime;
 		const today = dt.get_today();
-		let from = '';
-		let to = '';
-		if (preset === 'today') {
+		let from = "";
+		let to = "";
+		if (preset === "today") {
 			from = to = today;
-		} else if (preset === 'this_week') {
+		} else if (preset === "this_week") {
 			from = dt.week_start();
 			to = dt.week_end();
-		} else if (preset === 'this_month') {
+		} else if (preset === "this_month") {
 			from = dt.month_start();
 			to = dt.month_end();
-		} else if (preset === 'last_month') {
+		} else if (preset === "last_month") {
 			const this_month_start = dt.month_start();
 			from = dt.add_months(this_month_start, -1);
 			to = dt.add_days(this_month_start, -1);
@@ -239,23 +270,25 @@ class VisitInvoiceDetails {
 		this.sync_controls();
 		// set_value is async — reload only once both dates are in place.
 		this.setting_dates = true;
-		return Promise.all([this.date_from.set_value(from), this.date_to.set_value(to)]).finally(() => {
-			this.setting_dates = false;
-		});
+		return Promise.all([this.date_from.set_value(from), this.date_to.set_value(to)]).finally(
+			() => {
+				this.setting_dates = false;
+			}
+		);
 	}
 
 	clear_filters() {
-		this.$root.find('[data-filter]').val('');
-		this.state.status = '';
-		this.apply_preset('all').then(() => this.refresh());
+		this.$root.find("[data-filter]").val("");
+		this.state.status = "";
+		this.apply_preset("all").then(() => this.refresh());
 	}
 
 	remove_filter(key) {
-		if (key === 'period') {
-			this.apply_preset('all').then(() => this.refresh());
+		if (key === "period") {
+			this.apply_preset("all").then(() => this.refresh());
 			return;
 		}
-		this.$root.find(`[data-filter=${key}]`).val('');
+		this.$root.find(`[data-filter=${key}]`).val("");
 		this.refresh();
 	}
 
@@ -263,9 +296,9 @@ class VisitInvoiceDetails {
 		const filters = { status: this.state.status };
 		if (this.date_from.get_value()) filters.date_from = this.date_from.get_value();
 		if (this.date_to.get_value()) filters.date_to = this.date_to.get_value();
-		this.$root.find('[data-filter]').each((_, el) => {
-			const value = ($(el).val() || '').trim();
-			if (value) filters[$(el).attr('data-filter')] = value;
+		this.$root.find("[data-filter]").each((_, el) => {
+			const value = ($(el).val() || "").trim();
+			if (value) filters[$(el).attr("data-filter")] = value;
 		});
 		return filters;
 	}
@@ -274,9 +307,14 @@ class VisitInvoiceDetails {
 		const from = this.date_from.get_value();
 		const to = this.date_to.get_value();
 		const preset = VID_DATE_PRESETS.find((p) => p.value === this.state.date_preset);
-		if (!from && !to) return __('All dates');
-		const range = from && to ? `${vid_date(from)} – ${vid_date(to)}` : from ? __('from {0}', [vid_date(from)]) : __('up to {0}', [vid_date(to)]);
-		return preset && preset.value !== 'all' ? `${preset.label} (${range})` : range;
+		if (!from && !to) return __("All dates");
+		const range =
+			from && to
+				? `${vid_date(from)} – ${vid_date(to)}`
+				: from
+				? __("from {0}", [vid_date(from)])
+				: __("up to {0}", [vid_date(to)]);
+		return preset && preset.value !== "all" ? `${preset.label} (${range})` : range;
 	}
 
 	render_scope() {
@@ -285,55 +323,71 @@ class VisitInvoiceDetails {
 		const f = this.get_filters();
 		const label = (name) => this.$root.find(`[data-filter=${name}] option:selected`).text();
 		const chips = [];
-		if (f.date_from || f.date_to) chips.push({ key: 'period', text: this.period_text() });
-		if (f.patient_id) chips.push({ key: 'patient_id', text: __('Patient: {0}', [f.patient_id]) });
-		if (f.treatment_category) chips.push({ key: 'treatment_category', text: label('treatment_category') });
-		if (f.registration_status) chips.push({ key: 'registration_status', text: label('registration_status') });
-		if (f.discount_account_head) chips.push({ key: 'discount_account_head', text: label('discount_account_head') });
+		if (f.date_from || f.date_to) chips.push({ key: "period", text: this.period_text() });
+		if (f.patient_id)
+			chips.push({ key: "patient_id", text: __("Patient: {0}", [f.patient_id]) });
+		if (f.treatment_category)
+			chips.push({ key: "treatment_category", text: label("treatment_category") });
+		if (f.registration_status)
+			chips.push({ key: "registration_status", text: label("registration_status") });
+		if (f.discount_account_head)
+			chips.push({ key: "discount_account_head", text: label("discount_account_head") });
 
 		this.$scope.text(
-			[this.hospital_label && this.hospital_label !== __('Hospital') ? this.hospital_label : '', this.period_text()]
-				.concat(chips.filter((c) => c.key !== 'period').map((c) => c.text))
+			[
+				this.hospital_label && this.hospital_label !== __("Hospital")
+					? this.hospital_label
+					: "",
+				this.period_text(),
+			]
+				.concat(chips.filter((c) => c.key !== "period").map((c) => c.text))
 				.filter(Boolean)
-				.join(' · ')
+				.join(" · ")
 		);
 		this.$chips.html(
 			chips.length
-				? `<span class="vid-chips-label">${__('Showing')}</span>` +
+				? `<span class="vid-chips-label">${__("Showing")}</span>` +
 						chips
 							.map(
 								(c) => `<span class="vid-filter-chip">${vid_esc(c.text)}
-									<button type="button" class="vid-chip-remove" data-key="${c.key}" aria-label="${__('Remove filter {0}', [vid_esc(c.text)])}">×</button>
+									<button type="button" class="vid-chip-remove" data-key="${c.key}" aria-label="${__(
+									"Remove filter {0}",
+									[vid_esc(c.text)]
+								)}">×</button>
 								</span>`
 							)
-							.join('') +
-						`<button type="button" class="vid-clear">${__('Clear all')}</button>`
-				: ''
+							.join("") +
+						`<button type="button" class="vid-clear">${__("Clear all")}</button>`
+				: ""
 		);
 	}
 
 	load_filter_options() {
 		frappe.call({
 			method: `${VID_METHOD}.get_filter_options`,
-			type: 'GET',
+			type: "GET",
 			callback: (r) => {
 				const o = r.message || {};
 				const fill = (name, values, extra = []) => {
 					const $sel = this.$root.find(`select[data-filter=${name}]`);
 					const current = $sel.val();
-					$sel.find('option:not(:first)').remove();
+					$sel.find("option:not(:first)").remove();
 					[...values.map((v) => [v, v]), ...extra].forEach(([value, label]) => {
-						$sel.append(`<option value="${vid_esc(value)}">${vid_esc(label)}</option>`);
+						$sel.append(
+							`<option value="${vid_esc(value)}">${vid_esc(label)}</option>`
+						);
 					});
 					$sel.val(current);
 				};
-				fill('registration_status', o.registration_statuses || [], [[VID_NO_STATUS, __('Not set')]]);
-				fill('discount_account_head', o.account_heads || []);
-				fill('treatment_category', o.visit_types || []);
+				fill("registration_status", o.registration_statuses || [], [
+					[VID_NO_STATUS, __("Not set")],
+				]);
+				fill("discount_account_head", o.account_heads || []);
+				fill("treatment_category", o.visit_types || []);
 				// The hospital's own share is labelled with its name (e.g.
 				// "Sittilingi") when the page covers one hospital.
 				const syncs = o.syncs || [];
-				this.hospital_label = syncs.length === 1 ? syncs[0].hospital_name : __('Hospital');
+				this.hospital_label = syncs.length === 1 ? syncs[0].hospital_name : __("Hospital");
 				this.render_context(o);
 				this.render_scope();
 				if (this.last_summary) this.render_summary(this.last_summary);
@@ -344,18 +398,23 @@ class VisitInvoiceDetails {
 
 	render_context(o) {
 		const parts = (o.syncs || []).map((s) => {
-			const when = s.last_run_at ? frappe.datetime.comment_when(s.last_run_at) : __('never');
-			const failed = (s.last_run_status || '').includes('FAILED');
-			return `<span class="vid-sync ${failed ? 'vid-sync-warn' : ''}" title="${vid_esc(s.last_run_status || '')}">
-				<span class="vid-dot"></span>${__('Synced')} ${when}${failed ? ` · ${__('had errors')}` : ''}
+			const when = s.last_run_at ? frappe.datetime.comment_when(s.last_run_at) : __("never");
+			const failed = (s.last_run_status || "").includes("FAILED");
+			return `<span class="vid-sync ${failed ? "vid-sync-warn" : ""}" title="${vid_esc(
+				s.last_run_status || ""
+			)}">
+				<span class="vid-dot"></span>${__("Synced")} ${when}${failed ? ` · ${__("had errors")}` : ""}
 			</span>`;
 		});
 		if (o.first_date && o.last_date) {
 			parts.push(
-				`<span class="vid-muted">${__('Data from {0} to {1}', [vid_date(o.first_date), vid_date(o.last_date)])}</span>`
+				`<span class="vid-muted">${__("Data from {0} to {1}", [
+					vid_date(o.first_date),
+					vid_date(o.last_date),
+				])}</span>`
 			);
 		}
-		this.$context.html(parts.join(''));
+		this.$context.html(parts.join(""));
 	}
 
 	// ---------------------------------------------------------------- data
@@ -363,15 +422,24 @@ class VisitInvoiceDetails {
 	refresh({ keep_page = false } = {}) {
 		if (!keep_page) this.state.start = 0;
 		const id = ++this.request_id;
-		this.$root.addClass('vid-loading');
+		this.$root.addClass("vid-loading");
 		this.render_scope();
 
 		frappe.call({
 			method: `${VID_METHOD}.get_details`,
-			args: { filters: this.get_filters(), start: this.state.start, page_length: VID_PAGE_SIZE },
+			args: {
+				filters: this.get_filters(),
+				start: this.state.start,
+				page_length: VID_PAGE_SIZE,
+			},
 			callback: (r) => {
 				if (id !== this.request_id) return; // a newer request is on its way
-				const { rows = [], summary = {}, total_rows = 0, tab_counts = {} } = r.message || {};
+				const {
+					rows = [],
+					summary = {},
+					total_rows = 0,
+					tab_counts = {},
+				} = r.message || {};
 				this.render_summary(summary);
 				this.render_tab_counts(tab_counts);
 				this.render_table(rows);
@@ -380,16 +448,16 @@ class VisitInvoiceDetails {
 			error: () => {
 				if (id !== this.request_id) return;
 				const retry = `<div class="vid-empty vid-error">${__("Couldn't load the data.")}
-					<button type="button" class="btn btn-default btn-xs vid-retry">${__('Try again')}</button></div>`;
+					<button type="button" class="btn btn-default btn-xs vid-retry">${__("Try again")}</button></div>`;
 				// Never leave old or placeholder numbers looking current.
 				this.$kpis.html(retry);
-				this.$money.html('');
-				this.$heads.html('');
-				this.$table.html('');
+				this.$money.html("");
+				this.$heads.html("");
+				this.$table.html("");
 				this.$pager.empty();
 			},
 			always: () => {
-				if (id === this.request_id) this.$root.removeClass('vid-loading');
+				if (id === this.request_id) this.$root.removeClass("vid-loading");
 			},
 		});
 	}
@@ -412,7 +480,7 @@ class VisitInvoiceDetails {
 
 	render_kpis(s) {
 		// One thin strip of counts. Only "Needs review" is clickable.
-		const cell = (tone, label, value, note = '') => `
+		const cell = (tone, label, value, note = "") => `
 			<div class="vid-count vid-tone-${tone}">
 				<div class="vid-count-label">${label}</div>
 				<div class="vid-count-value">${value}</div>
@@ -420,39 +488,52 @@ class VisitInvoiceDetails {
 			</div>`;
 		const review_note = s.review
 			? [
-					s.bills_without_visit ? __('{0} bills without a visit', [vid_num(s.bills_without_visit)]) : '',
-					s.visits_without_bill ? __('{0} visits without a bill', [vid_num(s.visits_without_bill)]) : '',
+					s.bills_without_visit
+						? __("{0} bills without a visit", [vid_num(s.bills_without_visit)])
+						: "",
+					s.visits_without_bill
+						? __("{0} visits without a bill", [vid_num(s.visits_without_bill)])
+						: "",
 			  ]
 					.filter(Boolean)
-					.join(' · ')
-			: __('Every visit has a bill');
+					.join(" · ")
+			: __("Every visit has a bill");
 
 		this.$kpis.html(
-			cell('teal', __('Patients'), vid_num(s.patients), __('with a discounted bill')) +
+			cell("teal", __("Patients"), vid_num(s.patients), __("with a discounted bill")) +
 				cell(
-					'blue',
-					__('Visits'),
+					"blue",
+					__("Visits"),
 					vid_num(s.visits),
 					s.bill_only_visits
-						? __('{0} Bahmni · {1} bill only', [vid_num(s.bahmni_visits), vid_num(s.bill_only_visits)])
-						: __('from Bahmni')
+						? __("{0} Bahmni · {1} bill only", [
+								vid_num(s.bahmni_visits),
+								vid_num(s.bill_only_visits),
+						  ])
+						: __("from Bahmni")
 				) +
 				cell(
-					'purple',
-					__('Bills'),
+					"purple",
+					__("Bills"),
 					vid_num(s.bills),
 					[
-						s.bills_still_admitted ? __('{0} still admitted', [vid_num(s.bills_still_admitted)]) : __('from Odoo'),
-						s.bills_fully_returned ? __('{0} returned in full', [vid_num(s.bills_fully_returned)]) : '',
+						s.bills_still_admitted
+							? __("{0} still admitted", [vid_num(s.bills_still_admitted)])
+							: __("from Odoo"),
+						s.bills_fully_returned
+							? __("{0} returned in full", [vid_num(s.bills_fully_returned)])
+							: "",
 					]
 						.filter(Boolean)
-						.join(' · ')
+						.join(" · ")
 				) +
-				`<button type="button" class="vid-count vid-count-action ${s.review ? 'vid-tone-amber vid-count-warn' : 'vid-tone-ok'}" data-status="review"
-					aria-label="${__('Show the {0} rows that need review', [vid_num(s.review)])}">
-					<div class="vid-count-label">${__('Needs review')}</div>
+				`<button type="button" class="vid-count vid-count-action ${
+					s.review ? "vid-tone-amber vid-count-warn" : "vid-tone-ok"
+				}" data-status="review"
+					aria-label="${__("Show the {0} rows that need review", [vid_num(s.review)])}">
+					<div class="vid-count-label">${__("Needs review")}</div>
 					<div class="vid-count-value">${vid_num(s.review)}</div>
-					<div class="vid-count-note">${review_note} <span class="vid-link">${__('View')} →</span></div>
+					<div class="vid-count-note">${review_note} <span class="vid-link">${__("View")} →</span></div>
 				</button>`
 		);
 		this.sync_controls();
@@ -461,16 +542,28 @@ class VisitInvoiceDetails {
 	payers(s) {
 		return [
 			{
-				label: __('NWP contribution'),
-				note: __('{0} bills need NWP', [vid_num(s.bills_need_nwp)]),
+				label: __("NWP contribution"),
+				note: __("{0} bills need NWP", [vid_num(s.bills_need_nwp)]),
 				value: s.nwp_contribution,
 				colour: VID_NWP_COLOUR,
 			},
-			{ label: __('Hospital contribution (default)'), value: s.hospital_default_contribution, colour: VID_HOSPITAL_DEFAULT_COLOUR },
-			{ label: __('Hospital contribution (additional)'), value: s.hospital_additional_contribution, colour: VID_HOSPITAL_COLOUR },
+			{
+				label: __("Hospital contribution (default)"),
+				value: s.hospital_default_contribution,
+				colour: VID_HOSPITAL_DEFAULT_COLOUR,
+			},
+			{
+				label: __("Hospital contribution (additional)"),
+				value: s.hospital_additional_contribution,
+				colour: VID_HOSPITAL_COLOUR,
+			},
 			...Object.entries(s.donors || {})
 				.sort((a, b) => b[1] - a[1])
-				.map(([name, value], i) => ({ label: name, value, colour: VID_DONOR_COLOURS[i % VID_DONOR_COLOURS.length] })),
+				.map(([name, value], i) => ({
+					label: name,
+					value,
+					colour: VID_DONOR_COLOURS[i % VID_DONOR_COLOURS.length],
+				})),
 		];
 	}
 
@@ -482,45 +575,53 @@ class VisitInvoiceDetails {
 		const discount = flt(s.discount);
 		const payers = this.payers(s);
 		const share = (part, whole, colour) => `
-			<span class="vid-share"><span class="vid-share-track"><span style="width:${vid_pct(part, whole)}%;${
-				colour ? `background:${colour}` : ''
-			}"></span></span>${vid_pct(part, whole)}%</span>`;
+			<span class="vid-share"><span class="vid-share-track"><span style="width:${vid_pct(
+				part,
+				whole
+			)}%;${colour ? `background:${colour}` : ""}"></span></span>${vid_pct(
+			part,
+			whole
+		)}%</span>`;
 		const dot = (colour) => `<i class="vid-dot" style="background:${colour}"></i>`;
 
 		this.$money.html(`
 			<div class="vid-card-head">
-				<div class="vid-card-title">${__('Bill summary')}</div>
-				<div class="vid-card-sub">${__('Amounts are after returns')}</div>
+				<div class="vid-card-title">${__("Bill summary")}</div>
+				<div class="vid-card-sub">${__("Amounts are after returns")}</div>
 			</div>
 			<table class="vid-statement">
 				<thead><tr>
-					<th></th><th class="vid-r">${__('Amount')}</th><th class="vid-r vid-share-col">${__('Share')}</th>
+					<th></th><th class="vid-r">${__("Amount")}</th><th class="vid-r vid-share-col">${__("Share")}</th>
 				</tr></thead>
 				<tbody>
 					<tr>
-						<td>${__('Total bill amount')} <span class="vid-muted">(${__('{0} bills', [vid_num(s.bills)])})</span></td>
+						<td>${__("Total bill amount")} <span class="vid-muted">(${__("{0} bills", [
+			vid_num(s.bills),
+		])})</span></td>
 						<td class="vid-r">${vid_money(total)}</td><td></td>
 					</tr>
 					<tr class="vid-st-less">
-						<td>${__('Less: paid by patients')}</td>
+						<td>${__("Less: paid by patients")}</td>
 						<td class="vid-r">− ${vid_money(s.patient_contribution)}</td>
 						<td class="vid-r">${share(s.patient_contribution, total, VID_PATIENT_PAID_COLOUR)}</td>
 					</tr>
 					<tr class="vid-st-total">
-						<td>${__('Discount given')}</td>
+						<td>${__("Discount given")}</td>
 						<td class="vid-r">${vid_money(discount)}</td>
 						<td class="vid-r">${share(discount, total)}</td>
 					</tr>
-					<tr class="vid-st-group"><td colspan="3">${__('Discount paid by')}</td></tr>
+					<tr class="vid-st-group"><td colspan="3">${__("Discount paid by")}</td></tr>
 					${payers
 						.map(
 							(p) => `<tr class="vid-st-payer">
-								<td>${dot(p.colour)}${vid_esc(p.label)}${p.note ? ` <span class="vid-muted">(${p.note})</span>` : ''}</td>
+								<td>${dot(p.colour)}${vid_esc(p.label)}${
+								p.note ? ` <span class="vid-muted">(${p.note})</span>` : ""
+							}</td>
 								<td class="vid-r">${vid_money(p.value)}</td>
 								<td class="vid-r">${share(p.value, discount, p.colour)}</td>
 							</tr>`
 						)
-						.join('')}
+						.join("")}
 				</tbody>
 			</table>
 			${this.returns_note(s)}
@@ -533,7 +634,7 @@ class VisitInvoiceDetails {
 		// first, with the split by payer.
 		const heads = (s.by_account_head || []).filter((h) => flt(h.discount) > 0);
 		if (!heads.length) {
-			this.$heads.html('').hide();
+			this.$heads.html("").hide();
 			return;
 		}
 		const shown = this.state.all_heads ? heads : heads.slice(0, VID_HEADS_SHOWN);
@@ -541,26 +642,28 @@ class VisitInvoiceDetails {
 		const amount = (v) => (flt(v) ? vid_money(v) : `<span class="vid-zero">—</span>`);
 		this.$heads.show().html(`
 			<div class="vid-card-head">
-				<div class="vid-card-title">${__('Discount by account head')}</div>
-				<div class="vid-card-sub">${__('{0} account heads · largest first', [heads.length])}</div>
+				<div class="vid-card-title">${__("Discount by account head")}</div>
+				<div class="vid-card-sub">${__("{0} account heads · largest first", [heads.length])}</div>
 			</div>
 			<div class="vid-heads-wrap">
 				<table class="vid-table vid-heads-table">
 					<thead><tr>
-						<th>${__('Account head')}</th>
-						<th class="vid-r">${__('Bills')}</th>
-						<th class="vid-r">${__('Bill amount')}</th>
-						<th class="vid-r vid-col-hl">${__('Discount')}</th>
-						<th class="vid-r">${__('Share')}</th>
-						<th class="vid-r vid-col-nwp">${__('NWP')}</th>
-						<th class="vid-r vid-col-hosp">${__('Hospital (default)')}</th>
-						<th class="vid-r vid-col-hosp">${__('Hospital (additional)')}</th>
-						<th class="vid-r vid-col-donor">${__('Other donor')}</th>
+						<th>${__("Account head")}</th>
+						<th class="vid-r">${__("Bills")}</th>
+						<th class="vid-r">${__("Bill amount")}</th>
+						<th class="vid-r vid-col-hl">${__("Discount")}</th>
+						<th class="vid-r">${__("Share")}</th>
+						<th class="vid-r vid-col-nwp">${__("NWP")}</th>
+						<th class="vid-r vid-col-hosp">${__("Hospital (default)")}</th>
+						<th class="vid-r vid-col-hosp">${__("Hospital (additional)")}</th>
+						<th class="vid-r vid-col-donor">${__("Other donor")}</th>
 					</tr></thead>
 					<tbody>${shown
 						.map(
 							(h) => `<tr>
-								<td class="vid-wrap-cell"><span class="vid-head-name vid-head-name-sm">${vid_esc(h.account_head)}</span></td>
+								<td class="vid-wrap-cell"><span class="vid-head-name vid-head-name-sm">${vid_esc(
+									h.account_head
+								)}</span></td>
 								<td class="vid-r">${vid_num(h.bills)}</td>
 								<td class="vid-r">${vid_money(h.total_bill)}</td>
 								<td class="vid-r vid-col-hl"><b>${vid_money(h.discount)}</b></td>
@@ -571,15 +674,17 @@ class VisitInvoiceDetails {
 								<td class="vid-r vid-col-donor">${amount(h.other_donor)}</td>
 							</tr>`
 						)
-						.join('')}</tbody>
+						.join("")}</tbody>
 				</table>
 			</div>
 			${
 				heads.length > VID_HEADS_SHOWN
 					? `<div class="vid-card-foot"><button type="button" class="vid-heads-toggle">${
-							this.state.all_heads ? __('Show top {0} only', [VID_HEADS_SHOWN]) : __('Show all {0} account heads', [heads.length])
+							this.state.all_heads
+								? __("Show top {0} only", [VID_HEADS_SHOWN])
+								: __("Show all {0} account heads", [heads.length])
 					  }</button></div>`
-					: ''
+					: ""
 			}
 		`);
 	}
@@ -588,25 +693,43 @@ class VisitInvoiceDetails {
 		// Both amounts are already taken off the figures above.
 		const parts = [];
 		if (flt(s.returned_on_bills)) {
-			parts.push(__('{0} returned against {1} bills', [vid_money(s.returned_on_bills), vid_num(s.bills_returned)]));
+			parts.push(
+				__("{0} returned against {1} bills", [
+					vid_money(s.returned_on_bills),
+					vid_num(s.bills_returned),
+				])
+			);
 		}
 		if (s.returns) {
-			parts.push(__('{0} from {1} other returns', [vid_money(s.returned_amount), vid_num(s.returns)]));
+			parts.push(
+				__("{0} from {1} other returns", [
+					vid_money(s.returned_amount),
+					vid_num(s.returns),
+				])
+			);
 		}
 		return parts.length
 			? `<div class="vid-card-foot vid-returns-line">
-					<span>${__('Returns already taken off')}: ${parts.join(' · ')}</span>
-					<button type="button" class="vid-returns-note vid-link" data-status="returns">${__('View returns')} →</button>
+					<span>${__("Returns already taken off")}: ${parts.join(" · ")}</span>
+					<button type="button" class="vid-returns-note vid-link" data-status="returns">${__(
+						"View returns"
+					)} →</button>
 				</div>`
-			: '';
+			: "";
 	}
 
 	render_tab_counts(counts) {
-		this.$root.find('.vid-tab').each((_, el) => {
-			const status = $(el).attr('data-status');
+		this.$root.find(".vid-tab").each((_, el) => {
+			const status = $(el).attr("data-status");
 			const tab = VID_STATUS_TABS.find((t) => t.value === status);
 			const count = counts[status];
-			$(el).html(`${tab.label}${count === undefined ? '' : ` <span class="vid-tab-count">${vid_num(count)}</span>`}`);
+			$(el).html(
+				`${tab.label}${
+					count === undefined
+						? ""
+						: ` <span class="vid-tab-count">${vid_num(count)}</span>`
+				}`
+			);
 		});
 	}
 
@@ -616,161 +739,254 @@ class VisitInvoiceDetails {
 		this.last_rows = rows;
 		if (!rows.length) {
 			const why =
-				this.state.status === 'review'
-					? __('Nothing needs review for these filters.')
-					: this.state.status === 'returns'
-					? __('No returns for these filters.')
-					: __('No visits or bills match these filters. Try a wider period or clear a filter.');
+				this.state.status === "review"
+					? __("Nothing needs review for these filters.")
+					: this.state.status === "returns"
+					? __("No returns for these filters.")
+					: __(
+							"No visits or bills match these filters. Try a wider period or clear a filter."
+					  );
 			this.$table.html(`<div class="vid-empty">${why}</div>`);
 			return;
 		}
 		const link = (doctype, name) =>
 			name
-				? `<a class="vid-id" href="${frappe.utils.get_form_link(doctype, name)}" target="_blank" rel="noopener">${vid_esc(name)}</a>`
-				: `<span class="vid-muted">${__('none')}</span>`;
-		const pill = (tone, label) => `<span class="vid-pill vid-pill-${tone}">${vid_esc(label)}</span>`;
-		const two = (top, bottom) => `<div class="vid-two"><div>${top || ''}</div><div class="vid-sub">${bottom || ''}</div></div>`;
+				? `<a class="vid-id" href="${frappe.utils.get_form_link(
+						doctype,
+						name
+				  )}" target="_blank" rel="noopener">${vid_esc(name)}</a>`
+				: `<span class="vid-muted">${__("none")}</span>`;
+		const pill = (tone, label) =>
+			`<span class="vid-pill vid-pill-${tone}">${vid_esc(label)}</span>`;
+		const two = (top, bottom) =>
+			`<div class="vid-two"><div>${top || ""}</div><div class="vid-sub">${
+				bottom || ""
+			}</div></div>`;
 		const amount = (v) => (flt(v) ? vid_money(v) : `<span class="vid-zero">—</span>`);
 		const head = (label) => vid_esc(label);
 
 		const type_pill = (r) =>
-			r.source === 'Bill Only'
-				? pill('muted', __('Bill only'))
+			r.source === "Bill Only"
+				? pill("muted", __("Bill only"))
 				: r.treatment_category
-				? pill(r.treatment_category === 'IPD' ? 'ipd' : r.treatment_category === 'Day Care' ? 'daycare' : 'opd', r.treatment_category)
-				: '';
+				? pill(
+						r.treatment_category === "IPD"
+							? "ipd"
+							: r.treatment_category === "Day Care"
+							? "daycare"
+							: "opd",
+						r.treatment_category
+				  )
+				: "";
 		const visit_dates = (r) => {
-			if (!r.date_of_visit) return '';
+			if (!r.date_of_visit) return "";
 			const discharge = r.date_of_discharge && r.date_of_discharge !== r.date_of_visit;
-			return discharge ? `${vid_date(r.date_of_visit)} → ${vid_date(r.date_of_discharge)}` : vid_date(r.date_of_visit);
+			return discharge
+				? `${vid_date(r.date_of_visit)} → ${vid_date(r.date_of_discharge)}`
+				: vid_date(r.date_of_visit);
 		};
 
 		const columns = [
 			{
-				label: __('Patient'),
-				cls: 'vid-sticky',
+				label: __("Patient"),
+				cls: "vid-sticky",
 				html: (r) =>
 					two(
 						r.patient_name
-							? `<b class="vid-clip vid-clip-name" title="${vid_esc(r.patient_name)}">${vid_esc(r.patient_name)}</b>`
-							: `<span class="vid-muted">${__('Name not synced')}</span>`,
-						[vid_esc(r.patient_id), vid_esc(r.registration_status)].filter(Boolean).join(' · ')
+							? `<b class="vid-clip vid-clip-name" title="${vid_esc(
+									r.patient_name
+							  )}">${vid_esc(r.patient_name)}</b>`
+							: `<span class="vid-muted">${__("Name not synced")}</span>`,
+						[vid_esc(r.patient_id), vid_esc(r.registration_status)]
+							.filter(Boolean)
+							.join(" · ")
 					),
 			},
 			{
-				label: __('Visit'),
+				label: __("Visit"),
 				html: (r) =>
 					r.is_return && !r.visit_id
-						? two(`<span class="vid-muted">${__('No visit found')}</span>`, '')
+						? two(`<span class="vid-muted">${__("No visit found")}</span>`, "")
 						: r.admitted_visit_id
 						? two(
-								`${link('Bahmni Patient Visit Log', r.admitted_visit_id)} ${pill('admitted', __('Still admitted'))}`,
-								__('{0} since {1}', [vid_esc(r.admitted_type || ''), vid_date(r.admitted_since)])
+								`${link("Bahmni Patient Visit Log", r.admitted_visit_id)} ${pill(
+									"admitted",
+									__("Still admitted")
+								)}`,
+								__("{0} since {1}", [
+									vid_esc(r.admitted_type || ""),
+									vid_date(r.admitted_since),
+								])
 						  )
 						: cint(r.needs_manual_review) && !r.visit_id
-						? two(pill('warn', __('No visit found')), __('needs review'))
-						: r.source === 'Bill Only'
-						? two(link('Bahmni Patient Visit Log', r.visit_id), `${type_pill(r)} ${visit_dates(r)}`)
-						: two(`${link('Bahmni Patient Visit Log', r.visit_id)} ${type_pill(r)}`, visit_dates(r)),
+						? two(pill("warn", __("No visit found")), __("needs review"))
+						: r.source === "Bill Only"
+						? two(
+								link("Bahmni Patient Visit Log", r.visit_id),
+								`${type_pill(r)} ${visit_dates(r)}`
+						  )
+						: two(
+								`${link("Bahmni Patient Visit Log", r.visit_id)} ${type_pill(r)}`,
+								visit_dates(r)
+						  ),
 			},
 			{
-				label: __('Diagnosis / Doctor'),
+				label: __("Diagnosis / Doctor"),
 				html: (r) =>
 					r.is_return
 						? two(
-								`<span class="vid-muted">${__('Items returned')}</span>`,
-								`<span class="vid-clip" title="${vid_esc(r.package_and_service || r.reason)}">${vid_esc(
-									(r.package_and_service || r.reason || '').split('\n')[0]
+								`<span class="vid-muted">${__("Items returned")}</span>`,
+								`<span class="vid-clip" title="${vid_esc(
+									r.package_and_service || r.reason
+								)}">${vid_esc(
+									(r.package_and_service || r.reason || "").split("\n")[0]
 								)}</span>`
 						  )
 						: two(
 								r.diagnosis
-									? `<span class="vid-clip" title="${vid_esc(r.diagnosis)}">${vid_esc(r.diagnosis)}</span>`
-									: `<span class="vid-muted">${__('No diagnosis')}</span>`,
-								`<span class="vid-clip" title="${vid_esc(r.doctor_name)}">${vid_esc(r.doctor_name)}</span>`
+									? `<span class="vid-clip" title="${vid_esc(
+											r.diagnosis
+									  )}">${vid_esc(r.diagnosis)}</span>`
+									: `<span class="vid-muted">${__("No diagnosis")}</span>`,
+								`<span class="vid-clip" title="${vid_esc(
+									r.doctor_name
+								)}">${vid_esc(r.doctor_name)}</span>`
 						  ),
 			},
 			{
-				label: __('Bill'),
+				label: __("Bill"),
 				html: (r) => {
 					if (r.is_return) {
-						return two(`${link('Odoo Return Log', r.return_name)} ${pill('return', __('Return'))}`, vid_date(r.return_date));
+						return two(
+							`${link("Odoo Return Log", r.return_name)} ${pill(
+								"return",
+								__("Return")
+							)}`,
+							vid_date(r.return_date)
+						);
 					}
-					if (!r.invoice_name) return two(pill('warn', __('No bill found')), __('needs review'));
+					if (!r.invoice_name)
+						return two(pill("warn", __("No bill found")), __("needs review"));
 					const returned = cint(r.fully_returned)
-						? pill('return', __('Returned in full'))
+						? pill("return", __("Returned in full"))
 						: flt(r.returned_amount)
-						? pill('return', __('{0} returned', [vid_money(r.returned_amount)]))
-						: '';
-					return two(link('Odoo Invoice Log', r.invoice_name), `${vid_date(r.invoice_date)} ${returned}`);
+						? pill("return", __("{0} returned", [vid_money(r.returned_amount)]))
+						: "";
+					return two(
+						link("Odoo Invoice Log", r.invoice_name),
+						`${vid_date(r.invoice_date)} ${returned}`
+					);
 				},
 			},
 			{
-				label: __('Visit status'),
+				label: __("Visit status"),
 				html: (r) =>
 					r.visit_status
-						? pill(r.visit_status === 'Active' ? 'admitted' : 'muted', r.visit_status)
-						: '',
+						? pill(r.visit_status === "Active" ? "admitted" : "muted", r.visit_status)
+						: "",
 			},
 			{
-				label: __('Account head'),
-				cls: 'vid-wrap-cell',
-				html: (r) => `<span class="vid-head-name">${vid_esc(r.discount_account_head)}</span>`,
+				label: __("Account head"),
+				cls: "vid-wrap-cell",
+				html: (r) =>
+					`<span class="vid-head-name">${vid_esc(r.discount_account_head)}</span>`,
 			},
-			{ label: __('Discount method'), html: (r) => vid_esc(r.discount_method || '') },
-			{ label: __('Total bill'), num: true, html: (r) => amount(r.total_bill) },
-			{ label: __('Discount amount'), num: true, cls: 'vid-col-hl', html: (r) => `<b>${amount(r.discount_amount)}</b>` },
-			{ label: __('Invoice total'), num: true, html: (r) => amount(r.invoice_total) },
-			{ label: __('Patient contribution'), num: true, cls: 'vid-col-pt', html: (r) => amount(r.patient_contribution) },
+			{ label: __("Discount method"), html: (r) => vid_esc(r.discount_method || "") },
+			{ label: __("Total bill"), num: true, html: (r) => amount(r.total_bill) },
 			{
-				label: __('Does it require NWP'),
-				cls: 'vid-c',
-				html: (r) => (r.requires_nwp ? pill(r.requires_nwp === 'Yes' ? 'yes' : 'muted', __(r.requires_nwp)) : ''),
-			},
-			{ label: __('Hospital contribution (default)'), num: true, cls: 'vid-col-hosp', html: (r) => amount(r.hospital_default_contribution) },
-			{ label: __('Hospital contribution (additional)'), num: true, cls: 'vid-col-hosp', html: (r) => amount(r.hospital_additional_contribution) },
-			{ label: __('NWP contribution'), num: true, cls: 'vid-col-nwp', html: (r) => amount(r.nwp_contribution) },
-			{
-				label: __('Other donor contribution'),
+				label: __("Discount amount"),
 				num: true,
-				cls: 'vid-col-donor',
+				cls: "vid-col-hl",
+				html: (r) => `<b>${amount(r.discount_amount)}</b>`,
+			},
+			{ label: __("Invoice total"), num: true, html: (r) => amount(r.invoice_total) },
+			{
+				label: __("Patient contribution"),
+				num: true,
+				cls: "vid-col-pt",
+				html: (r) => amount(r.patient_contribution),
+			},
+			{
+				label: __("Does it require NWP"),
+				cls: "vid-c",
+				html: (r) =>
+					r.requires_nwp
+						? pill(r.requires_nwp === "Yes" ? "yes" : "muted", __(r.requires_nwp))
+						: "",
+			},
+			{
+				label: __("Hospital contribution (default)"),
+				num: true,
+				cls: "vid-col-hosp",
+				html: (r) => amount(r.hospital_default_contribution),
+			},
+			{
+				label: __("Hospital contribution (additional)"),
+				num: true,
+				cls: "vid-col-hosp",
+				html: (r) => amount(r.hospital_additional_contribution),
+			},
+			{
+				label: __("NWP contribution"),
+				num: true,
+				cls: "vid-col-nwp",
+				html: (r) => amount(r.nwp_contribution),
+			},
+			{
+				label: __("Other donor contribution"),
+				num: true,
+				cls: "vid-col-donor",
 				html: (r) =>
 					flt(r.other_donor_contribution)
-						? two(vid_money(r.other_donor_contribution), vid_esc(r.other_donor_name || ''))
+						? two(
+								vid_money(r.other_donor_contribution),
+								vid_esc(r.other_donor_name || "")
+						  )
 						: amount(0),
 			},
 			{
-				label: __('Mapped to claim'),
-				cls: 'vid-c',
+				label: __("Mapped to claim"),
+				cls: "vid-c",
 				html: (r) =>
-					r.invoice_name ? pill(cint(r.mapped_to_patient_claim_form) ? 'yes' : 'muted', cint(r.mapped_to_patient_claim_form) ? __('Mapped') : __('Not mapped')) : '',
+					r.invoice_name
+						? pill(
+								cint(r.mapped_to_patient_claim_form) ? "yes" : "muted",
+								cint(r.mapped_to_patient_claim_form)
+									? __("Mapped")
+									: __("Not mapped")
+						  )
+						: "",
 			},
 			{
-				label: __('Needs review'),
-				cls: 'vid-c',
-				html: (r) => (r.is_return ? '' : cint(r.needs_manual_review) ? pill('warn', __('Review')) : pill('yes', __('OK'))),
+				label: __("Needs review"),
+				cls: "vid-c",
+				html: (r) =>
+					r.is_return
+						? ""
+						: cint(r.needs_manual_review)
+						? pill("warn", __("Review"))
+						: pill("yes", __("OK")),
 			},
 		];
 
-		const cls = (c) => [c.num ? 'vid-r' : '', c.cls || ''].join(' ');
+		const cls = (c) => [c.num ? "vid-r" : "", c.cls || ""].join(" ");
 		this.$table.html(`
 			<table class="vid-table vid-main-table">
 				<thead><tr>${columns
-					.map(
-						(c) =>
-							`<th class="${cls(c)}">${head(c.label)}</th>`
-					)
-					.join('')}</tr></thead>
+					.map((c) => `<th class="${cls(c)}">${head(c.label)}</th>`)
+					.join("")}</tr></thead>
 				<tbody>
 					${rows
 						.map(
 							(r) =>
 								`<tr class="${[
-									cint(r.needs_manual_review) ? 'vid-row-warn' : '',
-									r.is_return || cint(r.fully_returned) ? 'vid-row-return' : '',
-								].join(' ')}">${columns.map((c) => `<td class="${cls(c)}">${c.html(r)}</td>`).join('')}</tr>`
+									cint(r.needs_manual_review) ? "vid-row-warn" : "",
+									r.is_return || cint(r.fully_returned) ? "vid-row-return" : "",
+								].join(" ")}">${columns
+									.map((c) => `<td class="${cls(c)}">${c.html(r)}</td>`)
+									.join("")}</tr>`
 						)
-						.join('')}
+						.join("")}
 				</tbody>
 			</table>
 		`);
@@ -778,11 +994,11 @@ class VisitInvoiceDetails {
 
 	toggle_fullscreen(on) {
 		// The bill table over the whole window, for reading many columns and rows.
-		const $results = this.$root.find('.vid-results');
-		on = on === undefined ? !$results.hasClass('vid-fullscreen') : on;
-		$results.toggleClass('vid-fullscreen', on);
-		$('body').toggleClass('vid-no-scroll', on);
-		$results.find('.vid-fullscreen-btn').text(on ? __('Exit full screen') : __('Full screen'));
+		const $results = this.$root.find(".vid-results");
+		on = on === undefined ? !$results.hasClass("vid-fullscreen") : on;
+		$results.toggleClass("vid-fullscreen", on);
+		$("body").toggleClass("vid-no-scroll", on);
+		$results.find(".vid-fullscreen-btn").text(on ? __("Exit full screen") : __("Full screen"));
 	}
 
 	render_pager(total, shown) {
@@ -793,10 +1009,18 @@ class VisitInvoiceDetails {
 		const from = this.state.start + 1;
 		const to = this.state.start + shown;
 		this.$pager.html(`
-			<span class="vid-muted">${__('Showing {0}–{1} of {2}', [vid_num(from), vid_num(to), vid_num(total)])}</span>
+			<span class="vid-muted">${__("Showing {0}–{1} of {2}", [
+				vid_num(from),
+				vid_num(to),
+				vid_num(total),
+			])}</span>
 			<span class="vid-pager-buttons">
-				<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${this.state.start === 0 ? 'disabled' : ''}>← ${__('Previous')}</button>
-				<button type="button" class="btn btn-default btn-xs" data-dir="1" ${to >= total ? 'disabled' : ''}>${__('Next')} →</button>
+				<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${
+					this.state.start === 0 ? "disabled" : ""
+				}>← ${__("Previous")}</button>
+				<button type="button" class="btn btn-default btn-xs" data-dir="1" ${
+					to >= total ? "disabled" : ""
+				}>${__("Next")} →</button>
 			</span>
 		`);
 	}
@@ -804,9 +1028,9 @@ class VisitInvoiceDetails {
 	// ---------------------------------------------------------------- style
 
 	add_style() {
-		if (document.getElementById('vid-style')) return;
-		const style = document.createElement('style');
-		style.id = 'vid-style';
+		if (document.getElementById("vid-style")) return;
+		const style = document.createElement("style");
+		style.id = "vid-style";
 		// Flat and plain: thin grey borders, no shadows or coloured edges.
 		// Colour is only used for meaning (payer dots, review, returns).
 		style.textContent = `

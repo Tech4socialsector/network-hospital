@@ -1,71 +1,107 @@
-frappe.pages['central-sync-status'].on_page_load = function (wrapper) {
+frappe.pages["central-sync-status"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
-		title: 'Central Sync Status',
+		title: "Central Sync Status",
 		single_column: true,
 	});
 
 	new CentralSyncStatus(page);
 };
 
-const METHOD = 'nwp.nwp.page.central_sync_status.central_sync_status.';
+const METHOD = "nwp.nwp.page.central_sync_status.central_sync_status.";
 
 // Short label used on this page -> the real doctype name.
 const LABEL_TO_DOCTYPE = {
-	Registration: 'Patient Registration',
-	'Claim Form': 'Patient Claim Form',
-	Budget: 'Network Hospital Budget',
-	Disbursement: 'Budget Disbursement',
+	Registration: "Patient Registration",
+	"Claim Form": "Patient Claim Form",
+	Budget: "Network Hospital Budget",
+	Disbursement: "Budget Disbursement",
 };
 const TYPE_LABELS = Object.keys(LABEL_TO_DOCTYPE);
 
 // Which field holds the organization on each synced doctype (the budget
 // calls it organization_name). Used to open filtered Frappe list views.
 const ORG_FIELD = {
-	'Patient Registration': 'organization',
-	'Patient Claim Form': 'organization',
-	'Network Hospital Budget': 'organization_name',
-	'Budget Disbursement': 'organization',
+	"Patient Registration": "organization",
+	"Patient Claim Form": "organization",
+	"Network Hospital Budget": "organization_name",
+	"Budget Disbursement": "organization",
 };
 
 // Column widths shared by "Received by type" and the organization table so
 // their columns line up: name, four record types, last column.
-const ALIGNED_COLS = '<colgroup><col style="width:28%"><col style="width:15%"><col style="width:15%"><col style="width:13%"><col style="width:15%"><col style="width:14%"></colgroup>';
+const ALIGNED_COLS =
+	'<colgroup><col style="width:28%"><col style="width:15%"><col style="width:15%"><col style="width:13%"><col style="width:15%"><col style="width:14%"></colgroup>';
 
 // Data quality checks (Claim Quality Flag) shown on the central page.
-const QUALITY_METHOD = 'nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.';
+const QUALITY_METHOD = "nwp.nwp.doctype.claim_quality_flag.claim_quality_flag.";
 const QUALITY_CHECKS = [
-	{ key: 'Too Many Subsidies', label: 'Same patient claimed too many times', question: 'More than 5 approved claims for one patient at the same hospital', icon: 'building', tone: 'danger' },
-	{ key: 'Duplicate Invoice Number', label: 'Same bill used twice', question: 'One invoice number used on more than one claim', icon: 'list', tone: 'warn' },
-	{ key: 'Same Patient Same Visit', label: 'Same visit claimed twice', question: 'Same patient, same visit date, more than one claim — and NWP pays, or the same bill amount repeats', icon: 'calendar', tone: 'warn' },
-	{ key: 'Approved Missing Document', label: 'Approved without invoice bill', question: 'Claim approved but the invoice bill (final bill) is not uploaded', icon: 'alert', tone: 'danger' },
-]
+	{
+		key: "Too Many Subsidies",
+		label: "Same patient claimed too many times",
+		question: "More than 5 approved claims for one patient at the same hospital",
+		icon: "building",
+		tone: "danger",
+	},
+	{
+		key: "Duplicate Invoice Number",
+		label: "Same bill used twice",
+		question: "One invoice number used on more than one claim",
+		icon: "list",
+		tone: "warn",
+	},
+	{
+		key: "Same Patient Same Visit",
+		label: "Same visit claimed twice",
+		question:
+			"Same patient, same visit date, more than one claim — and NWP pays, or the same bill amount repeats",
+		icon: "calendar",
+		tone: "warn",
+	},
+	{
+		key: "Approved Missing Document",
+		label: "Approved without invoice bill",
+		question: "Claim approved but the invoice bill (final bill) is not uploaded",
+		icon: "alert",
+		tone: "danger",
+	},
+];
 
 // Flag statuses as stored -> as people read them.
-const FLAG_STATUS = { Open: 'Needs checking', Resolved: 'Fixed', Ignored: 'Looks fine', 'Ask Hospital': 'Sent to hospital', 'Suspected Fraud': 'Suspected fraud' };
+const FLAG_STATUS = {
+	Open: "Needs checking",
+	Resolved: "Fixed",
+	Ignored: "Looks fine",
+	"Ask Hospital": "Sent to hospital",
+	"Suspected Fraud": "Suspected fraud",
+};
 
 // The three decisions a reviewer makes (stored as the flag's status).
 const DECISIONS = [
-	{ status: 'Ignored', label: 'Looks fine', tone: 'ok' },
-	{ status: 'Ask Hospital', label: 'Ask hospital to fix', tone: 'warn' },
-	{ status: 'Suspected Fraud', label: 'Suspected fraud', tone: 'danger' },
+	{ status: "Ignored", label: "Looks fine", tone: "ok" },
+	{ status: "Ask Hospital", label: "Ask hospital to fix", tone: "warn" },
+	{ status: "Suspected Fraud", label: "Suspected fraud", tone: "danger" },
 ];
 
 // Review levels, set by get_review from the NWP money on the claims.
 const LEVELS = [
-	{ key: 'High', hint: 'NWP paid money and more than one problem', tone: 'danger' },
-	{ key: 'Medium', hint: 'NWP paid money, one problem', tone: 'warn' },
-	{ key: 'Low', hint: 'NWP paid ₹0 — no money has gone out', tone: 'muted' },
+	{ key: "High", hint: "NWP paid money and more than one problem", tone: "danger" },
+	{ key: "Medium", hint: "NWP paid money, one problem", tone: "warn" },
+	{ key: "Low", hint: "NWP paid ₹0 — no money has gone out", tone: "muted" },
 ];
 
 function decision_tone(status) {
-	return { Ignored: 'ok', Resolved: 'ok', 'Ask Hospital': 'warn', 'Suspected Fraud': 'danger' }[status] || 'muted';
+	return (
+		{ Ignored: "ok", Resolved: "ok", "Ask Hospital": "warn", "Suspected Fraud": "danger" }[
+			status
+		] || "muted"
+	);
 }
 
 // "PCID-1, PCID-2" -> ['PCID-1', 'PCID-2']
 function claim_list(flag) {
-	return String(flag.claims_involved || '')
-		.split(',')
+	return String(flag.claims_involved || "")
+		.split(",")
 		.map((c) => c.trim())
 		.filter(Boolean);
 }
@@ -80,21 +116,21 @@ const STALE_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
 // One fixed colour per record type and per status, used by every chart,
 // bar and dot on the page, so the same thing is always the same colour.
 const TYPE_COLORS = {
-	Registration: '#2490ef',
-	'Claim Form': '#1e40af',
-	Budget: '#0ea5a4',
-	Disbursement: '#d946ef',
+	Registration: "#2490ef",
+	"Claim Form": "#1e40af",
+	Budget: "#0ea5a4",
+	Disbursement: "#d946ef",
 };
 
 // Pending is called "Waiting" everywhere a person reads it.
 const STATUS_LABEL = {
-	Sent: 'Sent',
-	Pending: 'Waiting',
-	Failed: 'Failed',
-	Success: 'Success',
-	'Partial Failure': 'Partial failure',
-	ready: 'Ready to send',
-	awaiting: 'Awaiting approval',
+	Sent: "Sent",
+	Pending: "Waiting",
+	Failed: "Failed",
+	Success: "Success",
+	"Partial Failure": "Partial failure",
+	ready: "Ready to send",
+	awaiting: "Awaiting approval",
 };
 
 const ICONS = {
@@ -103,7 +139,8 @@ const ICONS = {
 	check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
 	calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
 	sync: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
-	building: '<path d="M4 20V8l8-4 8 4v12M9 20v-4h6v4M8.5 10h.01M12 10h.01M15.5 10h.01M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01"/>',
+	building:
+		'<path d="M4 20V8l8-4 8 4v12M9 20v-4h6v4M8.5 10h.01M12 10h.01M15.5 10h.01M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01"/>',
 	inbox: '<path d="M4 13.5 6.2 5h11.6L20 13.5V19H4z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20"/>',
 	trash: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>',
 	list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
@@ -111,22 +148,24 @@ const ICONS = {
 };
 
 function icon(name) {
-	return `<svg class="css-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+	return `<svg class="css-icon" viewBox="0 0 24 24" aria-hidden="true">${
+		ICONS[name] || ""
+	}</svg>`;
 }
 
 function esc(value) {
-	return frappe.utils.escape_html(String(value == null ? '' : value));
+	return frappe.utils.escape_html(String(value == null ? "" : value));
 }
 
 // Counts in Indian grouping; "—" when there is no data (0 is a real value).
 function fmt(value) {
-	if (value === null || value === undefined || value === '') return '—';
-	return Number(value).toLocaleString('en-IN');
+	if (value === null || value === undefined || value === "") return "—";
+	return Number(value).toLocaleString("en-IN");
 }
 
 // One date format everywhere on the page: "2 Dec 2026, 09:12".
 function fmt_datetime(value) {
-	return value ? moment(String(value)).format('D MMM YYYY, HH:mm') : '—';
+	return value ? moment(String(value)).format("D MMM YYYY, HH:mm") : "—";
 }
 
 // The server returns at most this many rows per record type in a list.
@@ -135,85 +174,104 @@ const MAX_LIST_ROWS = 2000;
 // Compact form for KPI cards, e.g. "2 Dec, 09:12" (full value in the tooltip).
 // Rupees in Indian grouping, e.g. "₹ 16,47,813"; "—" when there is no value.
 function money(value) {
-	if (value === null || value === undefined || value === '') return '—';
-	return `₹ ${Math.round(Number(value)).toLocaleString('en-IN')}`;
+	if (value === null || value === undefined || value === "") return "—";
+	return `₹ ${Math.round(Number(value)).toLocaleString("en-IN")}`;
 }
 
 function fmt_short(value) {
-	return value ? moment(String(value)).format('D MMM, HH:mm') : '—';
+	return value ? moment(String(value)).format("D MMM, HH:mm") : "—";
 }
 
 // "2026-11" -> "Nov '26"
 function month_label(key) {
-	const [y, m] = key.split('-').map(Number);
-	return `${new Date(y, m - 1, 1).toLocaleString('en-IN', { month: 'short' })} '${String(y).slice(2)}`;
+	const [y, m] = key.split("-").map(Number);
+	return `${new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" })} '${String(
+		y
+	).slice(2)}`;
 }
 
 // Opens the real record's form in a new tab.
 function record_link(doctype, name) {
 	if (!doctype) return esc(name);
-	return `<a class="css-record" href="${frappe.utils.get_form_link(doctype, name)}" target="_blank" rel="noopener">${esc(name)}</a>`;
+	return `<a class="css-record" href="${frappe.utils.get_form_link(
+		doctype,
+		name
+	)}" target="_blank" rel="noopener">${esc(name)}</a>`;
 }
 
 function status_tone(status) {
-	if (status === 'Sent' || status === 'Success') return 'ok';
-	if (status === 'Failed') return 'danger';
-	if (status === 'awaiting') return 'info';
-	return 'warn';
+	if (status === "Sent" || status === "Success") return "ok";
+	if (status === "Failed") return "danger";
+	if (status === "awaiting") return "info";
+	return "warn";
 }
 
 // Coloured pill with a dot and the word, so colour is never the only cue.
 function status_text(status) {
-	return `<span class="css-pill css-pill-${status_tone(status)}"><span class="css-dot"></span>${esc(STATUS_LABEL[status] || status)}</span>`;
+	return `<span class="css-pill css-pill-${status_tone(
+		status
+	)}"><span class="css-dot"></span>${esc(STATUS_LABEL[status] || status)}</span>`;
 }
 
 function type_text(label) {
-	return `<span class="css-type"><span class="css-swatch" style="background:${TYPE_COLORS[label] || '#98a2b3'}"></span>${esc(label)}</span>`;
+	return `<span class="css-type"><span class="css-swatch" style="background:${
+		TYPE_COLORS[label] || "#98a2b3"
+	}"></span>${esc(label)}</span>`;
 }
 
 // A number that opens its list, or a muted zero that doesn't.
-function num_link(value, attrs, tone = '') {
+function num_link(value, attrs, tone = "") {
 	if (!value) return '<span class="css-zero">0</span>';
-	return `<button type="button" class="css-num ${tone ? `css-num-${tone}` : ''}" ${attrs}>${fmt(value)}</button>`;
+	return `<button type="button" class="css-num ${tone ? `css-num-${tone}` : ""}" ${attrs}>${fmt(
+		value
+	)}</button>`;
 }
 
 // A tinted, clickable count chip (green / amber / red) — or a muted zero.
 function chip_link(value, attrs, tone) {
 	if (!value) return '<span class="css-zero">0</span>';
-	return `<button type="button" class="css-chip-btn css-tone-${tone}" ${attrs}>${fmt(value)}</button>`;
+	return `<button type="button" class="css-chip-btn css-tone-${tone}" ${attrs}>${fmt(
+		value
+	)}</button>`;
 }
 
 // Turns a raw technical sync error into a sentence a person can act on;
 // "" when the error isn't one we recognise (the raw text is shown then).
 function explain_error(text) {
-	const t = String(text || '').toLowerCase();
+	const t = String(text || "").toLowerCase();
 	if (/no scheme supplied|invalid url|missingschema|invalid schema/.test(t))
-		return 'The Central Site URL in Sync Settings is empty or incomplete — it must be the full address, starting with https://';
-	if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|authenticationerror|invalid api|api key/.test(t))
+		return "The Central Site URL in Sync Settings is empty or incomplete — it must be the full address, starting with https://";
+	if (
+		/\b401\b|\b403\b|unauthori[sz]ed|forbidden|authenticationerror|invalid api|api key/.test(t)
+	)
 		return "The central site rejected this site's API Key / Secret — check them in Sync Settings.";
-	if (/timed out|timeout|connectionerror|connection refused|max retries|name or service not known|failed to resolve/.test(t))
-		return 'This site could not reach the central site — it may be down, or the URL may be wrong.';
+	if (
+		/timed out|timeout|connectionerror|connection refused|max retries|name or service not known|failed to resolve/.test(
+			t
+		)
+	)
+		return "This site could not reach the central site — it may be down, or the URL may be wrong.";
 	if (/valid file attached|file attached/.test(t))
 		return "Some records have an attachment field that doesn't hold a real file — open those records and re-attach the file.";
-	return '';
+	return "";
 }
 
 // Spreadsheet apps run a cell starting with = + - @ as a formula; a
 // leading quote keeps it plain text.
 function csv_cell(value) {
-	let text = String(value == null ? '' : value);
+	let text = String(value == null ? "" : value);
 	if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
 	return `"${text.replace(/"/g, '""')}"`;
 }
 
 function download_csv(filename, header, rows) {
 	if (!rows.length) {
-		frappe.msgprint(__('Nothing to export.'));
+		frappe.msgprint(__("Nothing to export."));
 		return;
 	}
-	const csv = [header, ...rows].map((line) => line.map(csv_cell).join(',')).join('\n');
-	const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-	const a = document.createElement('a');
+	const csv = [header, ...rows].map((line) => line.map(csv_cell).join(",")).join("\n");
+	const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+	const a = document.createElement("a");
 	a.href = url;
 	a.download = filename;
 	a.click();
@@ -226,7 +284,7 @@ class CentralSyncStatus {
 		this.ensure_style();
 		this.$root = $('<div class="css-page"></div>').appendTo(page.body);
 		frappe.call({
-			method: METHOD + 'get_page_context',
+			method: METHOD + "get_page_context",
 			callback: (r) => {
 				this.ctx = r.message || {};
 				this.is_central = !!this.ctx.is_central;
@@ -238,7 +296,7 @@ class CentralSyncStatus {
 
 	// ---------- shared building blocks ----------
 
-	fetch(method, args = {}, type = 'POST') {
+	fetch(method, args = {}, type = "POST") {
 		return frappe.xcall(METHOD + method, args, type);
 	}
 
@@ -248,62 +306,74 @@ class CentralSyncStatus {
 	hero(badge, facts = []) {
 		this.$hero = $(`
 			<div class="css-context">
-				<span class="css-pill css-pill-info">${icon('sync')}${esc(badge)}</span>
-				${facts.map((f) => `<span class="css-context-fact">${f}</span>`).join('')}
+				<span class="css-pill css-pill-info">${icon("sync")}${esc(badge)}</span>
+				${facts.map((f) => `<span class="css-context-fact">${f}</span>`).join("")}
 				<span class="css-updated css-muted"></span>
 			</div>`).appendTo(this.$root);
 	}
 
 	mark_updated() {
-		this.$root.removeClass('css-refreshing');
-		this.$hero.find('.css-updated').text(`Updated ${frappe.datetime.now_time().slice(0, 5)}`);
+		this.$root.removeClass("css-refreshing");
+		this.$hero.find(".css-updated").text(`Updated ${frappe.datetime.now_time().slice(0, 5)}`);
 	}
 
 	open_settings() {
-		frappe.set_route('Form', 'Org Sync Settings');
+		frappe.set_route("Form", "Org Sync Settings");
 	}
 
 	is_daily() {
-		return this.ctx.sync_frequency === 'Daily At A Specific Time' && !!this.ctx.sync_time;
+		return this.ctx.sync_frequency === "Daily At A Specific Time" && !!this.ctx.sync_time;
 	}
 
 	// When the next automatic sync is due, as a moment (null if off/unknown).
 	next_sync(last) {
 		if (!this.ctx.sync_enabled) return null;
 		if (this.is_daily()) {
-			const [h, m] = this.ctx.sync_time.split(':').map(Number);
+			const [h, m] = this.ctx.sync_time.split(":").map(Number);
 			const next = moment().hours(h).minutes(m).seconds(0);
-			return next.isAfter(moment()) ? next : next.add(1, 'day');
+			return next.isAfter(moment()) ? next : next.add(1, "day");
 		}
 		const every = this.ctx.poll_interval_minutes;
 		if (!every) return null;
-		const next = last ? moment(String(last.run_at)).add(every, 'minutes') : moment();
+		const next = last ? moment(String(last.run_at)).add(every, "minutes") : moment();
 		return next.isAfter(moment()) ? next : moment();
 	}
 
 	auto_sync_fact() {
 		const c = this.ctx;
-		if (!c.sync_enabled) return '<span class="css-text-warn">Automatic sync is off — records are not being sent</span>';
+		if (!c.sync_enabled)
+			return '<span class="css-text-warn">Automatic sync is off — records are not being sent</span>';
 		const when = this.is_daily()
 			? `daily at ${esc(c.sync_time)}`
 			: c.poll_interval_minutes
 			? `every ${esc(c.poll_interval_minutes)} minutes`
-			: esc((c.sync_frequency || '').toLowerCase());
-		return `Automatic sync: <strong>on</strong>${when ? `, ${when}` : ''}<span class="css-next-sync"></span>`;
+			: esc((c.sync_frequency || "").toLowerCase());
+		return `Automatic sync: <strong>on</strong>${
+			when ? `, ${when}` : ""
+		}<span class="css-next-sync"></span>`;
 	}
 
 	render_next_sync(last) {
 		const next = this.next_sync(last);
-		this.$hero
-			.find('.css-next-sync')
-			.text(next ? ` · next run ${next.calendar(null, { sameDay: '[today at] HH:mm', nextDay: '[tomorrow at] HH:mm', sameElse: 'D MMM [at] HH:mm' })}` : '');
+		this.$hero.find(".css-next-sync").text(
+			next
+				? ` · next run ${next.calendar(null, {
+						sameDay: "[today at] HH:mm",
+						nextDay: "[tomorrow at] HH:mm",
+						sameElse: "D MMM [at] HH:mm",
+				  })}`
+				: ""
+		);
 	}
 
 	skeleton(lines = 4) {
-		return `<div class="css-pad">${Array.from({ length: lines }, (_, i) => `<div class="css-skel" style="width:${92 - i * 11}%"></div>`).join('')}</div>`;
+		return `<div class="css-pad">${Array.from(
+			{ length: lines },
+			(_, i) => `<div class="css-skel" style="width:${92 - i * 11}%"></div>`
+		).join("")}</div>`;
 	}
 
-	block(title, extra = '', $parent = this.$root, subtitle = '') {
+	block(title, extra = "", $parent = this.$root, subtitle = "") {
 		const $block = $(`
 			<section class="css-block">
 				<div class="css-block-head">
@@ -316,41 +386,53 @@ class CentralSyncStatus {
 				<div class="css-block-body">${this.skeleton()}</div>
 			</section>
 		`).appendTo($parent);
-		return { $block, $body: $block.find('.css-block-body'), $sub: $block.find('.css-block-sub') };
+		return {
+			$block,
+			$body: $block.find(".css-block-body"),
+			$sub: $block.find(".css-block-sub"),
+		};
 	}
 
 	show_error($body, retry) {
-		$body.html(`<div class="css-pad css-error">${icon('alert')}<span>Couldn't load this section.</span> <button type="button" class="btn btn-default btn-xs">Retry</button></div>`);
-		$body.find('.btn').on('click', retry);
+		$body.html(
+			`<div class="css-pad css-error">${icon(
+				"alert"
+			)}<span>Couldn't load this section.</span> <button type="button" class="btn btn-default btn-xs">Retry</button></div>`
+		);
+		$body.find(".btn").on("click", retry);
 	}
 
 	empty($body, message) {
-		$body.html(`<div class="css-empty">${icon('inbox')}<div>${esc(message)}</div></div>`);
+		$body.html(`<div class="css-empty">${icon("inbox")}<div>${esc(message)}</div></div>`);
 	}
 
 	// KPI cards; each one with an action opens its list.
 	render_stats($el, stats) {
-		$el.css('--css-kpi-count', stats.length);
+		$el.css("--css-kpi-count", stats.length);
 		$el.html(
 			stats
 				.map((s) => {
-					const tag = s.action ? 'button type="button"' : 'div';
-					const close = s.action ? 'button' : 'div';
+					const tag = s.action ? 'button type="button"' : "div";
+					const close = s.action ? "button" : "div";
 					return `
-				<${tag} class="css-kpi css-tone-${s.tone || 'neutral'} ${s.alert ? 'css-kpi-alert' : ''} ${s.action ? 'css-clickable' : ''}" data-stat="${s.key}"
-					${s.action ? `aria-label="${esc(`View ${s.label}`)}"` : ''}>
+				<${tag} class="css-kpi css-tone-${s.tone || "neutral"} ${s.alert ? "css-kpi-alert" : ""} ${
+						s.action ? "css-clickable" : ""
+					}" data-stat="${s.key}"
+					${s.action ? `aria-label="${esc(`View ${s.label}`)}"` : ""}>
 					<div class="css-kpi-top">
 						<span class="css-kpi-icon">${icon(s.icon)}</span>
 						<span class="css-kpi-label">${esc(s.label)}</span>
 					</div>
-					<div class="css-kpi-value ${s.raw ? 'css-kpi-text' : ''}">${s.raw ? s.value : fmt(s.value)}</div>
-					<div class="css-kpi-note">${esc(s.note || '')}${s.action ? '<span class="css-kpi-arrow" aria-hidden="true">→</span>' : ''}</div>
+					<div class="css-kpi-value ${s.raw ? "css-kpi-text" : ""}">${s.raw ? s.value : fmt(s.value)}</div>
+					<div class="css-kpi-note">${esc(s.note || "")}${
+						s.action ? '<span class="css-kpi-arrow" aria-hidden="true">→</span>' : ""
+					}</div>
 				</${close}>`;
 				})
-				.join('')
+				.join("")
 		);
-		$el.find('.css-clickable').on('click', (e) => {
-			const stat = stats.find((s) => s.key === $(e.currentTarget).data('stat'));
+		$el.find(".css-clickable").on("click", (e) => {
+			const stat = stats.find((s) => s.key === $(e.currentTarget).data("stat"));
 			if (stat && stat.action) stat.action();
 		});
 	}
@@ -361,36 +443,54 @@ class CentralSyncStatus {
 	// range (when a column has date(row)), how many are shown, and Export
 	// CSV — which exports exactly the rows you see (search, dates, sort).
 	// Click a column heading to sort; click again to reverse.
-	open_list(title, rows, columns, note = '') {
+	open_list(title, rows, columns, note = "") {
 		const PAGE = 50;
-		const state = { query: '', page: 0, from: '', to: '', sort: null, dir: 1 };
+		const state = { query: "", page: 0, from: "", to: "", sort: null, dir: 1 };
 		const date_col = columns.find((c) => c.date);
-		const sort_key = (c, row) => (c.date ? String(c.date(row) || '') : String(c.value(row) ?? ''));
+		const sort_key = (c, row) =>
+			c.date ? String(c.date(row) || "") : String(c.value(row) ?? "");
 		const filtered = () => {
 			const list = rows.filter((row) => {
-				if (state.query && !columns.some((c) => String(c.value(row) || '').toLowerCase().includes(state.query))) return false;
+				if (
+					state.query &&
+					!columns.some((c) =>
+						String(c.value(row) || "")
+							.toLowerCase()
+							.includes(state.query)
+					)
+				)
+					return false;
 				if (date_col && (state.from || state.to)) {
-					const day = String(date_col.date(row) || '').slice(0, 10);
-					if (!day || (state.from && day < state.from) || (state.to && day > state.to)) return false;
+					const day = String(date_col.date(row) || "").slice(0, 10);
+					if (!day || (state.from && day < state.from) || (state.to && day > state.to))
+						return false;
 				}
 				return true;
 			});
 			if (state.sort !== null) {
 				const c = columns[state.sort];
-				list.sort((x, y) => sort_key(c, x).localeCompare(sort_key(c, y), undefined, { numeric: true, sensitivity: 'base' }) * state.dir);
+				list.sort(
+					(x, y) =>
+						sort_key(c, x).localeCompare(sort_key(c, y), undefined, {
+							numeric: true,
+							sensitivity: "base",
+						}) * state.dir
+				);
 			}
 			return list;
 		};
 		const export_csv = () =>
 			download_csv(
-				`${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${frappe.datetime.now_date()}.csv`,
+				`${title
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/g, "-")}-${frappe.datetime.now_date()}.csv`,
 				columns.map((c) => c.label),
 				filtered().map((row) => columns.map((c) => c.value(row)))
 			);
 		const dialog = new frappe.ui.Dialog({
 			title: `${title} (${fmt(rows.length)})`,
-			size: 'extra-large',
-			fields: [{ fieldtype: 'HTML', fieldname: 'list' }],
+			size: "extra-large",
+			fields: [{ fieldtype: "HTML", fieldname: "list" }],
 		});
 		const $wrap = dialog.fields_dict.list.$wrapper;
 		const render = () => {
@@ -399,73 +499,119 @@ class CentralSyncStatus {
 			state.page = Math.min(state.page, pages - 1);
 			const visible = list.slice(state.page * PAGE, (state.page + 1) * PAGE);
 			const narrowed = list.length !== rows.length;
-			$wrap.find('.css-list-count').html(
-				list.length
-					? `Showing <strong>${fmt(state.page * PAGE + 1)}–${fmt(state.page * PAGE + visible.length)}</strong> of <strong>${fmt(list.length)}</strong>${narrowed ? ` <span class="css-muted">(filtered from ${fmt(rows.length)})</span>` : ''}`
-					: 'Nothing to show'
-			);
 			$wrap
-				.find('.css-list-export')
-				.prop('disabled', !list.length)
-				.find('span')
-				.text(narrowed ? `Export ${fmt(list.length)} rows` : `Export all ${fmt(list.length)}`);
-			$wrap.find('.css-list-clear').toggle(!!(state.query || state.from || state.to || state.sort !== null));
-			$wrap.find('.css-list-table').html(`
+				.find(".css-list-count")
+				.html(
+					list.length
+						? `Showing <strong>${fmt(state.page * PAGE + 1)}–${fmt(
+								state.page * PAGE + visible.length
+						  )}</strong> of <strong>${fmt(list.length)}</strong>${
+								narrowed
+									? ` <span class="css-muted">(filtered from ${fmt(
+											rows.length
+									  )})</span>`
+									: ""
+						  }`
+						: "Nothing to show"
+				);
+			$wrap
+				.find(".css-list-export")
+				.prop("disabled", !list.length)
+				.find("span")
+				.text(
+					narrowed ? `Export ${fmt(list.length)} rows` : `Export all ${fmt(list.length)}`
+				);
+			$wrap
+				.find(".css-list-clear")
+				.toggle(!!(state.query || state.from || state.to || state.sort !== null));
+			$wrap.find(".css-list-table").html(`
 				<table class="css-table">
 					<thead><tr>${columns
 						.map((c, i) => {
 							const on = state.sort === i;
-							const arrow = on ? (state.dir === 1 ? '↑' : '↓') : '↕';
-							return `<th class="${c.num ? 'css-r' : ''}"><button type="button" class="css-sort-th ${on ? 'on' : ''}" data-col="${i}" aria-label="${esc(`Sort by ${c.label}`)}">${esc(c.label)} <span aria-hidden="true">${arrow}</span></button></th>`;
+							const arrow = on ? (state.dir === 1 ? "↑" : "↓") : "↕";
+							return `<th class="${
+								c.num ? "css-r" : ""
+							}"><button type="button" class="css-sort-th ${
+								on ? "on" : ""
+							}" data-col="${i}" aria-label="${esc(`Sort by ${c.label}`)}">${esc(
+								c.label
+							)} <span aria-hidden="true">${arrow}</span></button></th>`;
 						})
-						.join('')}</tr></thead>
+						.join("")}</tr></thead>
 					<tbody>${
 						visible.length
 							? visible
-									.map((row) => `<tr>${columns.map((c) => `<td class="${c.num ? 'css-r' : ''}">${c.html ? c.html(row) : esc(c.value(row))}</td>`).join('')}</tr>`)
-									.join('')
-							: `<tr><td colspan="${columns.length}" class="css-muted css-center css-pad">No records${state.query || state.from || state.to ? ' match your search / dates' : ''}.</td></tr>`
+									.map(
+										(row) =>
+											`<tr>${columns
+												.map(
+													(c) =>
+														`<td class="${c.num ? "css-r" : ""}">${
+															c.html
+																? c.html(row)
+																: esc(c.value(row))
+														}</td>`
+												)
+												.join("")}</tr>`
+									)
+									.join("")
+							: `<tr><td colspan="${
+									columns.length
+							  }" class="css-muted css-center css-pad">No records${
+									state.query || state.from || state.to
+										? " match your search / dates"
+										: ""
+							  }.</td></tr>`
 					}</tbody>
 				</table>`);
-			$wrap.find('.css-list-pager').html(
+			$wrap.find(".css-list-pager").html(
 				pages > 1
-					? `<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${state.page === 0 ? 'disabled' : ''}>Previous</button>
+					? `<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${
+							state.page === 0 ? "disabled" : ""
+					  }>Previous</button>
 						<span class="css-muted">Page ${fmt(state.page + 1)} of ${fmt(pages)}</span>
-						<button type="button" class="btn btn-default btn-xs" data-dir="1" ${state.page >= pages - 1 ? 'disabled' : ''}>Next</button>`
-					: ''
+						<button type="button" class="btn btn-default btn-xs" data-dir="1" ${
+							state.page >= pages - 1 ? "disabled" : ""
+						}>Next</button>`
+					: ""
 			);
 		};
 		$wrap.html(`
 			<div class="css-page css-list">
-				${note ? `<div class="css-note">${icon('alert')}<span>${esc(note)}</span></div>` : ''}
+				${note ? `<div class="css-note">${icon("alert")}<span>${esc(note)}</span></div>` : ""}
 				<div class="css-list-toolbar">
 					<input type="search" class="form-control css-list-search" placeholder="Search this list" aria-label="Search this list">
 					${
 						date_col
-							? `<label class="css-date-filter">${esc(date_col.label)} from <input type="date" class="form-control css-date-from"></label>
+							? `<label class="css-date-filter">${esc(
+									date_col.label
+							  )} from <input type="date" class="form-control css-date-from"></label>
 							   <label class="css-date-filter">to <input type="date" class="form-control css-date-to"></label>`
-							: ''
+							: ""
 					}
 					<button type="button" class="btn btn-default btn-sm css-list-clear">Clear</button>
-					<button type="button" class="btn btn-primary btn-sm css-list-export">${icon('download')}<span>Export</span></button>
+					<button type="button" class="btn btn-primary btn-sm css-list-export">${icon(
+						"download"
+					)}<span>Export</span></button>
 				</div>
 				<div class="css-list-count"></div>
 				<div class="css-list-table"></div>
 				<div class="css-list-pager"></div>
 			</div>`);
-		$wrap.on('input', '.css-list-search', (e) => {
+		$wrap.on("input", ".css-list-search", (e) => {
 			state.query = e.target.value.trim().toLowerCase();
 			state.page = 0;
 			render();
 		});
-		$wrap.on('change', '.css-date-from, .css-date-to', () => {
-			state.from = $wrap.find('.css-date-from').val() || '';
-			state.to = $wrap.find('.css-date-to').val() || '';
+		$wrap.on("change", ".css-date-from, .css-date-to", () => {
+			state.from = $wrap.find(".css-date-from").val() || "";
+			state.to = $wrap.find(".css-date-to").val() || "";
 			state.page = 0;
 			render();
 		});
-		$wrap.on('click', '.css-sort-th', (e) => {
-			const col = Number($(e.currentTarget).data('col'));
+		$wrap.on("click", ".css-sort-th", (e) => {
+			const col = Number($(e.currentTarget).data("col"));
 			if (state.sort === col) state.dir = -state.dir;
 			else {
 				state.sort = col;
@@ -474,43 +620,61 @@ class CentralSyncStatus {
 			state.page = 0;
 			render();
 		});
-		$wrap.on('click', '.css-list-clear', () => {
-			Object.assign(state, { query: '', from: '', to: '', sort: null, dir: 1, page: 0 });
-			$wrap.find('.css-list-search, .css-date-from, .css-date-to').val('');
+		$wrap.on("click", ".css-list-clear", () => {
+			Object.assign(state, { query: "", from: "", to: "", sort: null, dir: 1, page: 0 });
+			$wrap.find(".css-list-search, .css-date-from, .css-date-to").val("");
 			render();
 		});
-		$wrap.on('click', '.css-list-export', export_csv);
-		$wrap.on('click', '.css-list-pager .btn', (e) => {
-			state.page += Number($(e.currentTarget).data('dir'));
+		$wrap.on("click", ".css-list-export", export_csv);
+		$wrap.on("click", ".css-list-pager .btn", (e) => {
+			state.page += Number($(e.currentTarget).data("dir"));
 			render();
 		});
 		render();
 		dialog.show();
 	}
 
-	reason_list(title, rows, note = '') {
+	reason_list(title, rows, note = "") {
 		const columns = [
-			{ label: 'Record', value: (r) => r.record, html: (r) => record_link(r.doctype, r.record) },
-			{ label: 'Type', value: (r) => r.type || '', html: (r) => type_text(r.type || '') },
-			{ label: 'Status', value: (r) => STATUS_LABEL[r.waiting || r.status] || r.status, html: (r) => status_text(r.waiting || r.status) },
-			{ label: 'Reason', value: (r) => r.reason || r.error || '', html: (r) => `<span class="css-reason-text">${esc(r.reason || r.error || '')}</span>` },
+			{
+				label: "Record",
+				value: (r) => r.record,
+				html: (r) => record_link(r.doctype, r.record),
+			},
+			{ label: "Type", value: (r) => r.type || "", html: (r) => type_text(r.type || "") },
+			{
+				label: "Status",
+				value: (r) => STATUS_LABEL[r.waiting || r.status] || r.status,
+				html: (r) => status_text(r.waiting || r.status),
+			},
+			{
+				label: "Reason",
+				value: (r) => r.reason || r.error || "",
+				html: (r) =>
+					`<span class="css-reason-text">${esc(r.reason || r.error || "")}</span>`,
+			},
 		];
 		// A plain-language "what to do" column, only when we recognise at least one error.
 		if (rows.some((r) => explain_error(r.reason || r.error))) {
-			columns.push({ label: 'What to do', value: (r) => explain_error(r.reason || r.error), html: (r) => `<span class="css-fix">${esc(explain_error(r.reason || r.error))}</span>` });
+			columns.push({
+				label: "What to do",
+				value: (r) => explain_error(r.reason || r.error),
+				html: (r) =>
+					`<span class="css-fix">${esc(explain_error(r.reason || r.error))}</span>`,
+			});
 		}
 		this.open_list(title, rows, columns, note);
 	}
 
 	// Small info tile at the bottom of the page with a "View" button.
-	footer_tile(icon_name, title, text, on_view, tone = 'neutral') {
+	footer_tile(icon_name, title, text, on_view, tone = "neutral") {
 		const $tile = $(`
 			<div class="css-tile css-tone-${tone}">
 				<span class="css-kpi-icon">${icon(icon_name)}</span>
 				<div class="css-tile-text"><strong>${esc(title)}</strong><div class="css-muted">${text}</div></div>
 				<button type="button" class="btn btn-default btn-sm">View</button>
 			</div>`).appendTo(this.$footer);
-		$tile.find('.btn').on('click', on_view);
+		$tile.find(".btn").on("click", on_view);
 	}
 
 	// =====================================================================
@@ -518,25 +682,31 @@ class CentralSyncStatus {
 	// =====================================================================
 
 	build_org() {
-		this.page.set_secondary_action(__('Refresh'), () => this.load_org());
-		this.page.add_menu_item(__('Sync Settings'), () => this.open_settings());
-		this.page.add_menu_item(__('Export Patient Rows (CSV)'), () => this.export_org('patient'));
-		this.page.add_menu_item(__('Export Financial Rows (CSV)'), () => this.export_org('financial'));
+		this.page.set_secondary_action(__("Refresh"), () => this.load_org());
+		this.page.add_menu_item(__("Sync Settings"), () => this.open_settings());
+		this.page.add_menu_item(__("Export Patient Rows (CSV)"), () => this.export_org("patient"));
+		this.page.add_menu_item(__("Export Financial Rows (CSV)"), () =>
+			this.export_org("financial")
+		);
 		// No page-level filters here: every count on this page is all time,
 		// and each record list has its own search and date range instead.
 
-		this.hero('Organization site', [this.auto_sync_fact()]);
+		this.hero("Organization site", [this.auto_sync_fact()]);
 		this.$stats = $('<div class="css-kpis"></div>').appendTo(this.$root);
 		// Most useful first: per-type progress, then what the runs did, then trends.
-		this.types = this.block('Sync progress by record type');
-		this.runs = this.block('Recent sync runs');
+		this.types = this.block("Sync progress by record type");
+		this.runs = this.block("Recent sync runs");
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$root);
 		this.load_org();
 	}
 
 	load_org() {
-		this.$root.addClass('css-refreshing');
-		Promise.all([this.fetch('get_summary'), this.fetch('get_deletion_summary'), this.fetch('get_recent_runs')])
+		this.$root.addClass("css-refreshing");
+		Promise.all([
+			this.fetch("get_summary"),
+			this.fetch("get_deletion_summary"),
+			this.fetch("get_recent_runs"),
+		])
 			.then(([summary, deletions, runs]) => {
 				this.counts = (summary || {}).counts || {};
 				this.deletions = deletions || {};
@@ -548,7 +718,7 @@ class CentralSyncStatus {
 				this.mark_updated();
 			})
 			.catch(() => {
-				this.$root.removeClass('css-refreshing');
+				this.$root.removeClass("css-refreshing");
 				this.$stats.empty();
 				this.show_error(this.types.$body, () => this.load_org());
 			});
@@ -559,41 +729,49 @@ class CentralSyncStatus {
 	}
 
 	render_org_stats() {
-		const failed = this.org_sum('failed');
-		const ready = this.org_sum('ready');
-		const awaiting = this.org_sum('awaiting');
+		const failed = this.org_sum("failed");
+		const ready = this.org_sum("ready");
+		const awaiting = this.org_sum("awaiting");
 		const last = this.recent_runs[0];
 		this.render_next_sync(last);
 		this.render_stats(this.$stats, [
 			{
-				key: 'failed',
-				label: 'Failed',
-				icon: 'alert',
+				key: "failed",
+				label: "Failed",
+				icon: "alert",
 				value: failed,
-				note: failed ? 'Needs fixing' : 'Nothing failing',
-				tone: failed ? 'danger' : 'ok',
+				note: failed ? "Needs fixing" : "Nothing failing",
+				tone: failed ? "danger" : "ok",
 				alert: !!failed,
-				action: failed ? () => this.open_org_status_all('Failed') : null,
+				action: failed ? () => this.open_org_status_all("Failed") : null,
 			},
 			{
-				key: 'ready',
-				label: 'Ready to send',
-				icon: 'clock',
+				key: "ready",
+				label: "Ready to send",
+				icon: "clock",
 				value: ready,
-				note: 'Goes at the next sync',
-				tone: 'warn',
-				action: ready ? () => this.open_org_status_all('Pending', 'ready') : null,
+				note: "Goes at the next sync",
+				tone: "warn",
+				action: ready ? () => this.open_org_status_all("Pending", "ready") : null,
 			},
 			{
-				key: 'awaiting',
-				label: 'Awaiting approval',
-				icon: 'list',
+				key: "awaiting",
+				label: "Awaiting approval",
+				icon: "list",
 				value: awaiting,
-				note: 'Sent once the claim is approved',
-				tone: 'info',
-				action: awaiting ? () => this.open_org_status_all('Pending', 'awaiting') : null,
+				note: "Sent once the claim is approved",
+				tone: "info",
+				action: awaiting ? () => this.open_org_status_all("Pending", "awaiting") : null,
 			},
-			{ key: 'sent', label: 'Sent to central', icon: 'check', value: this.org_sum('sent'), note: 'All time', tone: 'ok', action: () => this.open_sent(null) },
+			{
+				key: "sent",
+				label: "Sent to central",
+				icon: "check",
+				value: this.org_sum("sent"),
+				note: "All time",
+				tone: "ok",
+				action: () => this.open_sent(null),
+			},
 		]);
 	}
 
@@ -606,14 +784,16 @@ class CentralSyncStatus {
 					<td>
 						<div class="css-type-cell">
 							<span class="css-type-icon" style="--css-type:${TYPE_COLORS[label]}">${esc(label.charAt(0))}</span>
-							<div><div class="css-type-name">${esc(label)}</div><div class="css-type-sub">${esc(LABEL_TO_DOCTYPE[label])}</div></div>
+							<div><div class="css-type-name">${esc(label)}</div><div class="css-type-sub">${esc(
+				LABEL_TO_DOCTYPE[label]
+			)}</div></div>
 						</div>
 					</td>
 					<td class="css-r css-total">${fmt(c.total)}</td>
-					<td class="css-r">${chip_link(c.sent, attrs('sent'), 'ok')}</td>
-					<td class="css-r">${chip_link(c.ready, attrs('ready'), 'warn')}</td>
-					<td class="css-r">${chip_link(c.awaiting, attrs('awaiting'), 'info')}</td>
-					<td class="css-r">${chip_link(c.failed, attrs('Failed'), 'danger')}</td>
+					<td class="css-r">${chip_link(c.sent, attrs("sent"), "ok")}</td>
+					<td class="css-r">${chip_link(c.ready, attrs("ready"), "warn")}</td>
+					<td class="css-r">${chip_link(c.awaiting, attrs("awaiting"), "info")}</td>
+					<td class="css-r">${chip_link(c.failed, attrs("Failed"), "danger")}</td>
 				</tr>`;
 		};
 		const all = (key) => this.org_sum(key);
@@ -621,23 +801,23 @@ class CentralSyncStatus {
 			<table class="css-table css-types-table">
 				<colgroup><col style="width:28%"><col style="width:12%"><col style="width:12%"><col style="width:16%"><col style="width:18%"><col style="width:14%"></colgroup>
 				<thead><tr><th>Record type</th><th class="css-r">Total</th><th class="css-r">Sent</th><th class="css-r">Ready to send</th><th class="css-r">Awaiting approval</th><th class="css-r">Failed</th></tr></thead>
-				<tbody>${TYPE_LABELS.map(row).join('')}</tbody>
+				<tbody>${TYPE_LABELS.map(row).join("")}</tbody>
 				<tfoot><tr>
 					<td>All types</td>
-					<td class="css-r">${fmt(all('total'))}</td>
-					<td class="css-r">${fmt(all('sent'))}</td>
-					<td class="css-r">${fmt(all('ready'))}</td>
-					<td class="css-r">${fmt(all('awaiting'))}</td>
-					<td class="css-r">${fmt(all('failed'))}</td>
+					<td class="css-r">${fmt(all("total"))}</td>
+					<td class="css-r">${fmt(all("sent"))}</td>
+					<td class="css-r">${fmt(all("ready"))}</td>
+					<td class="css-r">${fmt(all("awaiting"))}</td>
+					<td class="css-r">${fmt(all("failed"))}</td>
 				</tr></tfoot>
 			</table>`);
-		this.types.$body.find('.css-chip-btn').on('click', (e) => {
+		this.types.$body.find(".css-chip-btn").on("click", (e) => {
 			const $btn = $(e.currentTarget);
-			const label = $btn.data('label');
-			const kind = $btn.data('kind');
-			if (kind === 'sent') this.open_sent(label);
-			else if (kind === 'Failed') this.open_org_status(label, 'Failed');
-			else this.open_org_status(label, 'Pending', kind);
+			const label = $btn.data("label");
+			const kind = $btn.data("kind");
+			if (kind === "sent") this.open_sent(label);
+			else if (kind === "Failed") this.open_org_status(label, "Failed");
+			else this.open_org_status(label, "Pending", kind);
 		});
 	}
 
@@ -646,7 +826,10 @@ class CentralSyncStatus {
 		const SHOWN = 5;
 		const runs = this.recent_runs;
 		if (!runs.length) {
-			this.empty(this.runs.$body, 'No sync has run yet. The first run happens at the time set in Org Sync Settings.');
+			this.empty(
+				this.runs.$body,
+				"No sync has run yet. The first run happens at the time set in Org Sync Settings."
+			);
 			return;
 		}
 		const visible = this.show_all_runs ? runs : runs.slice(0, SHOWN);
@@ -656,73 +839,120 @@ class CentralSyncStatus {
 				<tbody>${visible
 					.map((run, i) => {
 						const parts = [
-							['Registrations', run.registrations_pushed],
-							['Claims', run.claims_pushed],
-							['Budgets', run.budgets_pushed],
-							['Disbursements', run.disbursements_pushed],
+							["Registrations", run.registrations_pushed],
+							["Claims", run.claims_pushed],
+							["Budgets", run.budgets_pushed],
+							["Disbursements", run.disbursements_pushed],
 						];
 						const sent = parts.reduce((s, p) => s + (p[1] || 0), 0);
-						const breakdown = parts.filter((p) => p[1]).map((p) => `${p[0]}: ${fmt(p[1])}`).join(' · ');
+						const breakdown = parts
+							.filter((p) => p[1])
+							.map((p) => `${p[0]}: ${fmt(p[1])}`)
+							.join(" · ");
 						return `
 					<tr class="css-row-link" data-index="${i}" tabindex="0">
 						<td class="css-nowrap">${esc(fmt_datetime(run.run_at))}</td>
 						<td>${status_text(run.status)}</td>
-						<td class="css-r" title="${esc(breakdown)}">${sent ? fmt(sent) : '<span class="css-zero">0</span>'}</td>
-						<td class="css-r">${run.failed_count ? `<span class="css-text-danger">${fmt(run.failed_count)}</span>` : '<span class="css-zero">0</span>'}</td>
+						<td class="css-r" title="${esc(breakdown)}">${
+							sent ? fmt(sent) : '<span class="css-zero">0</span>'
+						}</td>
+						<td class="css-r">${
+							run.failed_count
+								? `<span class="css-text-danger">${fmt(run.failed_count)}</span>`
+								: '<span class="css-zero">0</span>'
+						}</td>
 						<td class="css-r css-muted css-nowrap">Details →</td>
 					</tr>`;
 					})
-					.join('')}</tbody>
+					.join("")}</tbody>
 			</table>
 			${
 				runs.length > SHOWN
 					? `<div class="css-more"><button type="button" class="btn btn-default btn-xs css-toggle-runs">${
-							this.show_all_runs ? 'Show fewer' : `Show all ${runs.length} runs`
+							this.show_all_runs ? "Show fewer" : `Show all ${runs.length} runs`
 					  }</button></div>`
-					: ''
+					: ""
 			}`);
-		this.runs.$body.find('.css-toggle-runs').on('click', () => {
+		this.runs.$body.find(".css-toggle-runs").on("click", () => {
 			this.show_all_runs = !this.show_all_runs;
 			this.render_runs();
 		});
-		this.runs.$body.find('.css-row-link').on('click keydown', (e) => {
-			if (e.type === 'keydown' && e.key !== 'Enter') return;
-			this.open_run(visible[$(e.currentTarget).data('index')]);
+		this.runs.$body.find(".css-row-link").on("click keydown", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			this.open_run(visible[$(e.currentTarget).data("index")]);
 		});
 	}
 
 	// Every record a run handled: what it sent (and exactly when) and what
 	// failed, with each failed record's reason and where it stands now.
 	open_run(run) {
-		this.fetch('get_run_records', { run: run.name }, 'GET').then((data) => {
+		this.fetch("get_run_records", { run: run.name }, "GET").then((data) => {
 			data = data || {};
 			const failed = data.failed || [];
 			const sent = data.sent || [];
 			const rows = [...failed, ...sent];
 			const notes = [
-				`${fmt(sent.length)} sent, ${fmt(failed.length + (data.more_failed || 0))} failed.`,
+				`${fmt(sent.length)} sent, ${fmt(
+					failed.length + (data.more_failed || 0)
+				)} failed.`,
 				data.window_start
-					? `Records sent after the previous run finished (${fmt_datetime(data.window_start)}) and up to this run (${fmt_datetime(data.run_at)}).`
-					: `Records sent up to this run (${fmt_datetime(data.run_at)}) — this is the first logged run.`,
+					? `Records sent after the previous run finished (${fmt_datetime(
+							data.window_start
+					  )}) and up to this run (${fmt_datetime(data.run_at)}).`
+					: `Records sent up to this run (${fmt_datetime(
+							data.run_at
+					  )}) — this is the first logged run.`,
 			];
-			if (data.more_failed) notes.push(`${fmt(data.more_failed)} more records failed in this run — the run log names only the first 20. "Failed" on the main page lists them all.`);
+			if (data.more_failed)
+				notes.push(
+					`${fmt(
+						data.more_failed
+					)} more records failed in this run — the run log names only the first 20. "Failed" on the main page lists them all.`
+				);
 			const columns = [
-				{ label: 'Record', value: (r) => r.record, html: (r) => record_link(r.doctype, r.record) },
-				{ label: 'Type', value: (r) => r.type, html: (r) => type_text(r.type) },
-				{ label: 'In this run', value: (r) => STATUS_LABEL[r.status] || r.status, html: (r) => status_text(r.status) },
-				{ label: 'Synced at', date: (r) => r.synced_at, value: (r) => (r.synced_at ? fmt_datetime(r.synced_at) : ''), html: (r) => (r.synced_at ? esc(fmt_datetime(r.synced_at)) : '<span class="css-zero">—</span>') },
+				{
+					label: "Record",
+					value: (r) => r.record,
+					html: (r) => record_link(r.doctype, r.record),
+				},
+				{ label: "Type", value: (r) => r.type, html: (r) => type_text(r.type) },
+				{
+					label: "In this run",
+					value: (r) => STATUS_LABEL[r.status] || r.status,
+					html: (r) => status_text(r.status),
+				},
+				{
+					label: "Synced at",
+					date: (r) => r.synced_at,
+					value: (r) => (r.synced_at ? fmt_datetime(r.synced_at) : ""),
+					html: (r) =>
+						r.synced_at
+							? esc(fmt_datetime(r.synced_at))
+							: '<span class="css-zero">—</span>',
+				},
 			];
 			if (failed.length) {
 				columns.push(
-					{ label: 'Now', value: (r) => r.now || '', html: (r) => (r.now ? `<span class="css-muted">${esc(r.now)}</span>` : '') },
-					{ label: 'Reason', value: (r) => r.reason || '', html: (r) => `<span class="css-reason-text">${esc(explain_error(r.reason) || r.reason || '')}</span>` }
+					{
+						label: "Now",
+						value: (r) => r.now || "",
+						html: (r) => (r.now ? `<span class="css-muted">${esc(r.now)}</span>` : ""),
+					},
+					{
+						label: "Reason",
+						value: (r) => r.reason || "",
+						html: (r) =>
+							`<span class="css-reason-text">${esc(
+								explain_error(r.reason) || r.reason || ""
+							)}</span>`,
+					}
 				);
 			}
 			this.open_list(
 				`Sync run · ${fmt_short(run.run_at)} · ${STATUS_LABEL[run.status] || run.status}`,
 				rows,
 				columns,
-				notes.join(' ')
+				notes.join(" ")
 			);
 		});
 	}
@@ -731,91 +961,143 @@ class CentralSyncStatus {
 		const d = this.deletions;
 		this.$footer.empty();
 		this.footer_tile(
-			'trash',
-			'Deleted after sync',
-			`${fmt(d.total)} in total · ${fmt(d.sent)} sent · ${fmt(d.pending)} waiting${d.failed ? ` · <span class="css-text-danger">${fmt(d.failed)} failed</span>` : ''}`,
+			"trash",
+			"Deleted after sync",
+			`${fmt(d.total)} in total · ${fmt(d.sent)} sent · ${fmt(d.pending)} waiting${
+				d.failed ? ` · <span class="css-text-danger">${fmt(d.failed)} failed</span>` : ""
+			}`,
 			() => this.open_org_deletions(),
-			'rose'
+			"rose"
 		);
-		this.footer_tile('list', 'Fields shared with central', 'Exactly which fields leave this site', () => this.open_fields(), 'teal');
+		this.footer_tile(
+			"list",
+			"Fields shared with central",
+			"Exactly which fields leave this site",
+			() => this.open_fields(),
+			"teal"
+		);
 	}
 
 	list_title(status, waiting) {
-		if (status === 'Failed') return 'Failed';
-		return waiting === 'awaiting' ? 'Awaiting approval' : waiting === 'ready' ? 'Ready to send' : 'Waiting to send';
+		if (status === "Failed") return "Failed";
+		return waiting === "awaiting"
+			? "Awaiting approval"
+			: waiting === "ready"
+			? "Ready to send"
+			: "Waiting to send";
 	}
 
-	open_org_status(label, status, waiting = '') {
+	open_org_status(label, status, waiting = "") {
 		const doctype = LABEL_TO_DOCTYPE[label];
-		this.fetch('get_pending_failed_detail', { reference_doctype: doctype, status, waiting }).then((rows) => {
+		this.fetch("get_pending_failed_detail", {
+			reference_doctype: doctype,
+			status,
+			waiting,
+		}).then((rows) => {
 			rows = rows || [];
 			this.reason_list(
 				`${label} · ${this.list_title(status, waiting)}`,
 				rows.map((r) => ({ ...r, doctype, type: label })),
-				rows.length >= MAX_LIST_ROWS ? `Showing the latest ${fmt(MAX_LIST_ROWS)} — the count on the page includes all of them.` : ''
+				rows.length >= MAX_LIST_ROWS
+					? `Showing the latest ${fmt(
+							MAX_LIST_ROWS
+					  )} — the count on the page includes all of them.`
+					: ""
 			);
 		});
 	}
 
 	// All four types in one list, so a headline number opens in one click.
-	fetch_status_all(status, waiting = '') {
+	fetch_status_all(status, waiting = "") {
 		this.list_capped = false;
 		return Promise.all(
 			TYPE_LABELS.map((label) =>
-				this.fetch('get_pending_failed_detail', { reference_doctype: LABEL_TO_DOCTYPE[label], status, waiting }).then((rows) => {
+				this.fetch("get_pending_failed_detail", {
+					reference_doctype: LABEL_TO_DOCTYPE[label],
+					status,
+					waiting,
+				}).then((rows) => {
 					rows = rows || [];
 					if (rows.length >= MAX_LIST_ROWS) this.list_capped = true;
-					return rows.map((r) => ({ ...r, doctype: LABEL_TO_DOCTYPE[label], type: label }));
+					return rows.map((r) => ({
+						...r,
+						doctype: LABEL_TO_DOCTYPE[label],
+						type: label,
+					}));
 				})
 			)
 		).then((lists) => [].concat(...lists));
 	}
 
-	open_org_status_all(status, waiting = '') {
+	open_org_status_all(status, waiting = "") {
 		this.fetch_status_all(status, waiting).then((rows) =>
 			this.reason_list(
 				this.list_title(status, waiting),
 				rows,
-				this.list_capped ? `Each record type shows its latest ${fmt(MAX_LIST_ROWS)} — the count on the page includes all of them.` : ''
+				this.list_capped
+					? `Each record type shows its latest ${fmt(
+							MAX_LIST_ROWS
+					  )} — the count on the page includes all of them.`
+					: ""
 			)
 		);
 	}
 
 	open_sent(label) {
-		this.fetch('get_status', { filters: { status: 'Sent', reference_doctype: label ? LABEL_TO_DOCTYPE[label] : '' } }).then((rows) =>
+		this.fetch("get_status", {
+			filters: { status: "Sent", reference_doctype: label ? LABEL_TO_DOCTYPE[label] : "" },
+		}).then((rows) =>
 			this.open_list(
-				`${label || 'All types'} · Sent to central`,
+				`${label || "All types"} · Sent to central`,
 				rows || [],
 				[
-					{ label: 'Record', value: (r) => r.record, html: (r) => record_link(r.doctype, r.record) },
-					{ label: 'Type', value: (r) => r.type, html: (r) => type_text(r.type) },
-					{ label: 'Sent at', value: (r) => (r.pushed_at ? fmt_datetime(r.pushed_at) : ''), date: (r) => r.pushed_at },
+					{
+						label: "Record",
+						value: (r) => r.record,
+						html: (r) => record_link(r.doctype, r.record),
+					},
+					{ label: "Type", value: (r) => r.type, html: (r) => type_text(r.type) },
+					{
+						label: "Sent at",
+						value: (r) => (r.pushed_at ? fmt_datetime(r.pushed_at) : ""),
+						date: (r) => r.pushed_at,
+					},
 				],
-				(rows || []).length >= MAX_LIST_ROWS ? `Showing the latest ${fmt(MAX_LIST_ROWS)} per record type.` : ''
+				(rows || []).length >= MAX_LIST_ROWS
+					? `Showing the latest ${fmt(MAX_LIST_ROWS)} per record type.`
+					: ""
 			)
 		);
 	}
 
 	open_org_deletions() {
-		this.fetch('get_deletions').then((rows) =>
-			this.open_list('Deleted after sync', rows || [], [
-				{ label: 'Record', value: (r) => r.record },
-				{ label: 'Type', value: (r) => r.type, html: (r) => type_text(r.type) },
-				{ label: 'Status', value: (r) => STATUS_LABEL[r.status] || r.status, html: (r) => status_text(r.status) },
-				{ label: 'Deleted on', value: (r) => fmt_datetime(r.deleted_on), date: (r) => r.deleted_on },
-				{ label: 'Deleted by', value: (r) => r.deleted_by || '' },
-				{ label: 'Error', value: (r) => r.error || '' },
+		this.fetch("get_deletions").then((rows) =>
+			this.open_list("Deleted after sync", rows || [], [
+				{ label: "Record", value: (r) => r.record },
+				{ label: "Type", value: (r) => r.type, html: (r) => type_text(r.type) },
+				{
+					label: "Status",
+					value: (r) => STATUS_LABEL[r.status] || r.status,
+					html: (r) => status_text(r.status),
+				},
+				{
+					label: "Deleted on",
+					value: (r) => fmt_datetime(r.deleted_on),
+					date: (r) => r.deleted_on,
+				},
+				{ label: "Deleted by", value: (r) => r.deleted_by || "" },
+				{ label: "Error", value: (r) => r.error || "" },
 			])
 		);
 	}
 
 	open_fields() {
-		this.fetch('get_shared_fields').then((fields) => {
+		this.fetch("get_shared_fields").then((fields) => {
 			fields = fields || {};
 			const dialog = new frappe.ui.Dialog({
-				title: __('Fields shared with central'),
-				size: 'large',
-				fields: [{ fieldtype: 'HTML', fieldname: 'fields' }],
+				title: __("Fields shared with central"),
+				size: "large",
+				fields: [{ fieldtype: "HTML", fieldname: "fields" }],
 			});
 			dialog.fields_dict.fields.$wrapper.html(`
 				<div class="css-page">
@@ -823,12 +1105,23 @@ class CentralSyncStatus {
 						.map(
 							(key) => `
 						<div class="css-field-group">
-							<div class="css-field-title">${esc(key)} <span class="css-muted">(${fields[key].length})</span></div>
-							<div class="css-chips">${fields[key].map((f) => `<span class="css-chip ${/Excluded/.test(key) ? 'css-chip-off' : ''}">${esc(f)}</span>`).join('')}</div>
+							<div class="css-field-title">${esc(key)} <span class="css-muted">(${
+								fields[key].length
+							})</span></div>
+							<div class="css-chips">${fields[key]
+								.map(
+									(f) =>
+										`<span class="css-chip ${
+											/Excluded/.test(key) ? "css-chip-off" : ""
+										}">${esc(f)}</span>`
+								)
+								.join("")}</div>
 						</div>`
 						)
-						.join('')}
-					<div class="css-note">${icon('alert')}<span>Never shared: assessment answers, internal remarks, draft/unapproved claims.</span></div>
+						.join("")}
+					<div class="css-note">${icon(
+						"alert"
+					)}<span>Never shared: assessment answers, internal remarks, draft/unapproved claims.</span></div>
 				</div>`);
 			dialog.show();
 		});
@@ -838,20 +1131,41 @@ class CentralSyncStatus {
 	// filters off the page, then downloads it.
 	export_org(group) {
 		const dialog = new frappe.ui.Dialog({
-			title: group === 'patient' ? __('Export patient records') : __('Export financial records'),
+			title:
+				group === "patient"
+					? __("Export patient records")
+					: __("Export financial records"),
 			fields: [
-				{ fieldname: 'status', label: __('Status'), fieldtype: 'Select', options: '\nSent\nPending\nFailed', description: __('Leave empty for all') },
-				{ fieldname: 'from_date', label: __('Sent from'), fieldtype: 'Date' },
-				{ fieldname: 'to_date', label: __('Sent to'), fieldtype: 'Date', description: __('A date range only includes records that have been sent') },
+				{
+					fieldname: "status",
+					label: __("Status"),
+					fieldtype: "Select",
+					options: "\nSent\nPending\nFailed",
+					description: __("Leave empty for all"),
+				},
+				{ fieldname: "from_date", label: __("Sent from"), fieldtype: "Date" },
+				{
+					fieldname: "to_date",
+					label: __("Sent to"),
+					fieldtype: "Date",
+					description: __("A date range only includes records that have been sent"),
+				},
 			],
-			primary_action_label: __('Export CSV'),
+			primary_action_label: __("Export CSV"),
 			primary_action: (values) => {
 				dialog.hide();
-				this.fetch('get_status', { filters: { ...values, group } }).then((rows) =>
+				this.fetch("get_status", { filters: { ...values, group } }).then((rows) =>
 					download_csv(
 						`central-sync-status-${group}-${frappe.datetime.now_date()}.csv`,
-						['Record', 'Type', 'Status', 'Why', 'Sent At', 'Last Modified'],
-						(rows || []).map((r) => [r.record, r.type, STATUS_LABEL[r.status] || r.status, r.reason || r.error || '', r.pushed_at || '', r.modified || ''])
+						["Record", "Type", "Status", "Why", "Sent At", "Last Modified"],
+						(rows || []).map((r) => [
+							r.record,
+							r.type,
+							STATUS_LABEL[r.status] || r.status,
+							r.reason || r.error || "",
+							r.pushed_at || "",
+							r.modified || "",
+						])
 					)
 				);
 			},
@@ -864,82 +1178,120 @@ class CentralSyncStatus {
 	// =====================================================================
 
 	build_central() {
-		this.page.set_secondary_action(__('Refresh'), () => this.load_central());
-		this.page.add_menu_item(__('Sync Settings'), () => this.open_settings());
-		this.page.add_menu_item(__('Export Received Records (CSV)'), () => this.export_central());
+		this.page.set_secondary_action(__("Refresh"), () => this.load_central());
+		this.page.add_menu_item(__("Sync Settings"), () => this.open_settings());
+		this.page.add_menu_item(__("Export Received Records (CSV)"), () => this.export_central());
 		this.organization_field = this.page.add_field({
-			fieldname: 'organization',
-			label: __('Organization'),
-			fieldtype: 'Link',
-			options: 'Organization Name',
+			fieldname: "organization",
+			label: __("Organization"),
+			fieldtype: "Link",
+			options: "Organization Name",
 			change: () => {
 				this.load_orgs();
 				this.load_quality();
 			},
 		});
-		this.hospital_field = this.page.add_field({ fieldname: 'hospital', label: __('Hospital'), fieldtype: 'Link', options: 'Hospital With Organization' });
-		this.from_date_field = this.page.add_field({ fieldname: 'from_date', label: __('Received From'), fieldtype: 'Date' });
-		this.to_date_field = this.page.add_field({ fieldname: 'to_date', label: __('Received To'), fieldtype: 'Date' });
+		this.hospital_field = this.page.add_field({
+			fieldname: "hospital",
+			label: __("Hospital"),
+			fieldtype: "Link",
+			options: "Hospital With Organization",
+		});
+		this.from_date_field = this.page.add_field({
+			fieldname: "from_date",
+			label: __("Received From"),
+			fieldtype: "Date",
+		});
+		this.to_date_field = this.page.add_field({
+			fieldname: "to_date",
+			label: __("Received To"),
+			fieldtype: "Date",
+		});
 
 		// Two tabs: sync status (default) and data quality. The tab bar also
 		// carries the "Updated" time (mark_updated looks in this.$hero).
 		this.$tabs = $(`
 			<div class="css-tabs" role="tablist">
-				<button type="button" class="css-tab" role="tab" data-tab="sync">${icon('sync')}<span>Sync status</span></button>
-				<button type="button" class="css-tab" role="tab" data-tab="quality">${icon('list')}<span>Data quality</span><span class="css-tab-count"></span></button>
+				<button type="button" class="css-tab" role="tab" data-tab="sync">${icon(
+					"sync"
+				)}<span>Sync status</span></button>
+				<button type="button" class="css-tab" role="tab" data-tab="quality">${icon(
+					"list"
+				)}<span>Data quality</span><span class="css-tab-count"></span></button>
 				<span class="css-updated css-muted"></span>
 			</div>`).appendTo(this.$root);
 		this.$hero = this.$tabs;
 		this.$tab_sync = $('<div class="css-tab-panel"></div>').appendTo(this.$root);
 		this.$tab_quality = $('<div class="css-tab-panel"></div>').appendTo(this.$root);
-		this.$tabs.find('.css-tab').on('click', (e) => this.show_tab($(e.currentTarget).data('tab')));
+		this.$tabs
+			.find(".css-tab")
+			.on("click", (e) => this.show_tab($(e.currentTarget).data("tab")));
 
 		// --- Sync status tab ---
 		this.$stats = $('<div class="css-kpis"></div>').appendTo(this.$tab_sync);
 		// Received by type first (small, all organizations together), then
 		// the per-organization table below it.
-		this.types = this.block('Received by type', '', this.$tab_sync);
-		this.orgs = this.block('Partner organizations', '', this.$tab_sync);
+		this.types = this.block("Received by type", "", this.$tab_sync);
+		this.orgs = this.block("Partner organizations", "", this.$tab_sync);
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$tab_sync);
 
 		// --- Data quality tab: what needs attention now and this week's
 		// progress, then the problems by level (High / Medium / Low) with a
 		// one-at-a-time review, then the lists to send back to hospitals.
-		this.rv = { tab: 'open', level: '', hospital: '', page: 0, selected: new Set(), view: 'list', queue: [], pos: 0 };
+		this.rv = {
+			tab: "open",
+			level: "",
+			hospital: "",
+			page: 0,
+			selected: new Set(),
+			view: "list",
+			queue: [],
+			pos: 0,
+		};
 		this.$dq_top = $('<div class="css-rv-top"></div>').appendTo(this.$tab_quality);
-		this.rv_block = this.block('Problems to check', '', this.$tab_quality, ' ');
-		this.send_block = this.block('Send back to the hospital', '', this.$tab_quality, 'Problems you marked "Ask hospital to fix", one list per hospital.');
-		this.page.add_menu_item(__('Export Suspicious Claims (CSV)'), () => this.export_flags());
-		this.page.add_menu_item(__('Run Data Quality Checks Again'), () => this.rerun_checks());
+		this.rv_block = this.block("Problems to check", "", this.$tab_quality, " ");
+		this.send_block = this.block(
+			"Send back to the hospital",
+			"",
+			this.$tab_quality,
+			'Problems you marked "Ask hospital to fix", one list per hospital.'
+		);
+		this.page.add_menu_item(__("Export Suspicious Claims (CSV)"), () => this.export_flags());
+		this.page.add_menu_item(__("Run Data Quality Checks Again"), () => this.rerun_checks());
 
-		this.org_query = '';
-		this.show_tab('sync');
+		this.org_query = "";
+		this.show_tab("sync");
 		this.load_central();
 	}
 
 	show_tab(tab) {
 		this.active_tab = tab;
-		this.$tabs.find('.css-tab').each((_, el) => {
-			const on = $(el).data('tab') === tab;
-			$(el).toggleClass('active', on).attr('aria-selected', on ? 'true' : 'false');
+		this.$tabs.find(".css-tab").each((_, el) => {
+			const on = $(el).data("tab") === tab;
+			$(el)
+				.toggleClass("active", on)
+				.attr("aria-selected", on ? "true" : "false");
 		});
-		this.$tab_sync.toggle(tab === 'sync');
-		this.$tab_quality.toggle(tab === 'quality');
+		this.$tab_sync.toggle(tab === "sync");
+		this.$tab_quality.toggle(tab === "quality");
 	}
 
 	central_filters(extra = {}) {
 		return {
-			organization: this.organization_field.get_value() || '',
-			hospital: this.hospital_field.get_value() || '',
-			from_date: this.from_date_field.get_value() || '',
-			to_date: this.to_date_field.get_value() || '',
+			organization: this.organization_field.get_value() || "",
+			hospital: this.hospital_field.get_value() || "",
+			from_date: this.from_date_field.get_value() || "",
+			to_date: this.to_date_field.get_value() || "",
 			...extra,
 		};
 	}
 
 	load_central() {
-		this.$root.addClass('css-refreshing');
-		Promise.all([this.fetch('get_central_summary'), this.fetch('get_central_deletion_summary')])
+		this.$root.addClass("css-refreshing");
+		Promise.all([
+			this.fetch("get_central_summary"),
+			this.fetch("get_central_deletion_summary"),
+		])
 			.then(([summary, deletions]) => {
 				this.received = (summary || {}).counts || {};
 				this.central_deletions = deletions || {};
@@ -949,7 +1301,7 @@ class CentralSyncStatus {
 				this.mark_updated();
 			})
 			.catch(() => {
-				this.$root.removeClass('css-refreshing');
+				this.$root.removeClass("css-refreshing");
 				this.show_error(this.types.$body, () => this.load_central());
 			});
 		this.load_orgs();
@@ -957,8 +1309,8 @@ class CentralSyncStatus {
 	}
 
 	load_orgs() {
-		const organization = this.organization_field.get_value() || '';
-		this.fetch('get_org_status_summary', { filters: { organization } })
+		const organization = this.organization_field.get_value() || "";
+		this.fetch("get_org_status_summary", { filters: { organization } })
 			.then((rows) => {
 				this.org_rows = rows || [];
 				if (this.received) this.render_received_types();
@@ -974,7 +1326,10 @@ class CentralSyncStatus {
 	// System Managers only.
 	load_quality() {
 		const organization = this.organization_field.get_value() || undefined;
-		Promise.all([frappe.xcall(QUALITY_METHOD + 'get_summary', { organization }), frappe.xcall(QUALITY_METHOD + 'get_review', { organization })])
+		Promise.all([
+			frappe.xcall(QUALITY_METHOD + "get_summary", { organization }),
+			frappe.xcall(QUALITY_METHOD + "get_review", { organization }),
+		])
 			.then(([summary, review]) => {
 				review = review || {};
 				this.quality_rows = summary || [];
@@ -1005,7 +1360,11 @@ class CentralSyncStatus {
 
 	quality_open(organization, check_type) {
 		return (this.quality_rows || [])
-			.filter((r) => (!organization || r.organization === organization) && (!check_type || r.check_type === check_type))
+			.filter(
+				(r) =>
+					(!organization || r.organization === organization) &&
+					(!check_type || r.check_type === check_type)
+			)
 			.reduce((s, r) => s + cint_js(r.open_count), 0);
 	}
 
@@ -1016,34 +1375,38 @@ class CentralSyncStatus {
 		return (this.flag_rows || [])
 			.filter(
 				(r) =>
-					(q.tab === 'open' ? r.status === 'Open' && r.level === q.level : r.status !== 'Open') &&
+					(q.tab === "open"
+						? r.status === "Open" && r.level === q.level
+						: r.status !== "Open") &&
 					(!q.hospital || (r.hospital || r.organization) === q.hospital)
 			)
 			.sort((a, b) =>
-				q.tab === 'open'
-					? b.nwp - a.nwp || String(a.hospital || '').localeCompare(String(b.hospital || ''))
-					: String(b.reviewed_on || '').localeCompare(String(a.reviewed_on || ''))
+				q.tab === "open"
+					? b.nwp - a.nwp ||
+					  String(a.hospital || "").localeCompare(String(b.hospital || ""))
+					: String(b.reviewed_on || "").localeCompare(String(a.reviewed_on || ""))
 			);
 	}
 
 	render_review() {
-		const $count = this.$tabs.find('.css-tab-count');
+		const $count = this.$tabs.find(".css-tab-count");
 		if (this.quality_denied) {
-			$count.text('');
+			$count.text("");
 			this.rv_block.$block.hide();
 			this.send_block.$block.hide();
-			this.empty(this.$dq_top, 'Only System Managers can see the data quality checks.');
+			this.empty(this.$dq_top, "Only System Managers can see the data quality checks.");
 			return;
 		}
 		this.rv_block.$block.show();
 		this.send_block.$block.show();
-		const open = (this.flag_rows || []).filter((r) => r.status === 'Open');
+		const open = (this.flag_rows || []).filter((r) => r.status === "Open");
 		const claims = this.claim_count(open);
-		$count.text(fmt(claims)).toggleClass('css-tab-count-zero', !claims);
+		$count.text(fmt(claims)).toggleClass("css-tab-count-zero", !claims);
 		const by = (level) => open.filter((r) => r.level === level);
-		if (!LEVELS.some((l) => l.key === this.rv.level)) this.rv.level = (LEVELS.find((l) => by(l.key).length) || LEVELS[0]).key;
+		if (!LEVELS.some((l) => l.key === this.rv.level))
+			this.rv.level = (LEVELS.find((l) => by(l.key).length) || LEVELS[0]).key;
 		this.render_review_top(open, by);
-		if (this.rv.view === 'case') this.render_case();
+		if (this.rv.view === "case") this.render_case();
 		else this.render_review_list(by);
 		this.render_send_back();
 	}
@@ -1051,64 +1414,81 @@ class CentralSyncStatus {
 	// Top: what needs attention now (with "Start checking"), this week's
 	// progress, and which hospitals have the documents check paused.
 	render_review_top(open, by) {
-		const high = by('High');
-		const medium = by('Medium');
-		const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
-		let tone = 'ok';
-		let title = 'Nothing urgent to check';
-		let sub = open.length ? `${plural(open.length, 'low-risk problem')} left — NWP paid nothing on them.` : 'Every problem found has been checked.';
-		let start = open.length ? 'Low' : '';
+		const high = by("High");
+		const medium = by("Medium");
+		const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
+		let tone = "ok";
+		let title = "Nothing urgent to check";
+		let sub = open.length
+			? `${plural(open.length, "low-risk problem")} left — NWP paid nothing on them.`
+			: "Every problem found has been checked.";
+		let start = open.length ? "Low" : "";
 		if (high.length) {
-			tone = 'danger';
-			title = `${plural(high.length, 'problem')} need${high.length === 1 ? 's' : ''} your attention`;
-			sub = `NWP paid money and more than one thing looks wrong · ${plural(this.claim_count(high), 'claim')}. Start here.`;
-			start = 'High';
+			tone = "danger";
+			title = `${plural(high.length, "problem")} need${
+				high.length === 1 ? "s" : ""
+			} your attention`;
+			sub = `NWP paid money and more than one thing looks wrong · ${plural(
+				this.claim_count(high),
+				"claim"
+			)}. Start here.`;
+			start = "High";
 		} else if (medium.length) {
-			tone = 'warn';
-			title = `${plural(medium.length, 'problem')} to check`;
-			sub = `NWP paid money on these · ${plural(this.claim_count(medium), 'claim')}.`;
-			start = 'Medium';
+			tone = "warn";
+			title = `${plural(medium.length, "problem")} to check`;
+			sub = `NWP paid money on these · ${plural(this.claim_count(medium), "claim")}.`;
+			start = "Medium";
 		}
 		const week = this.review_week || {};
 		const checked = Object.values(week).reduce((n, v) => n + v, 0);
 		const left = high.length + medium.length;
 		const pct = checked + left ? Math.round((checked * 100) / (checked + left)) : 100;
 		const parts = [
-			['Ignored', 'looked fine'],
-			['Ask Hospital', 'sent to hospital'],
-			['Suspected Fraud', 'suspected fraud'],
-			['Resolved', 'fixed'],
+			["Ignored", "looked fine"],
+			["Ask Hospital", "sent to hospital"],
+			["Suspected Fraud", "suspected fraud"],
+			["Resolved", "fixed"],
 		]
 			.filter(([k]) => week[k])
 			.map(([k, label]) => `${fmt(week[k])} ${label}`)
-			.join(' · ');
+			.join(" · ");
 		const paused = this.review_paused || [];
 		this.$dq_top.html(`
 			<div class="css-rv-hero">
 				<div class="css-rv-answer css-rv-tone-${tone}">
-					<div class="css-rv-answer-icon">${icon(tone === 'ok' ? 'check' : 'alert')}</div>
+					<div class="css-rv-answer-icon">${icon(tone === "ok" ? "check" : "alert")}</div>
 					<div class="css-rv-answer-text">
 						<div class="css-rv-answer-title">${esc(title)}</div>
 						<div class="css-rv-answer-sub">${esc(sub)}</div>
 					</div>
-					${start ? `<button type="button" class="btn btn-primary btn-sm css-rv-start" data-level="${start}">Start checking →</button>` : ''}
+					${
+						start
+							? `<button type="button" class="btn btn-primary btn-sm css-rv-start" data-level="${start}">Start checking →</button>`
+							: ""
+					}
 				</div>
 				<div class="css-rv-progress">
 					<div class="css-rv-progress-label">Checked this week</div>
 					<div class="css-rv-progress-num">${fmt(checked)} <span>of ${fmt(checked + left)}</span></div>
 					<div class="css-rv-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
-					<div class="css-rv-progress-sub">${parts ? esc(parts) : 'Nothing checked yet this week'}</div>
+					<div class="css-rv-progress-sub">${parts ? esc(parts) : "Nothing checked yet this week"}</div>
 				</div>
 			</div>
 			${
 				paused.length
-					? `<div class="css-rv-note">${icon('clock')}<div><strong>"Approved without invoice bill" is off for ${esc(paused.join(', '))}.</strong>
-						<span>${paused.length === 1 ? 'This hospital does' : 'These hospitals do'} not share invoice bill files with central, so every claim would look like it has no bill. The check turns back on by itself once bill files are shared.</span></div></div>`
-					: ''
+					? `<div class="css-rv-note">${icon(
+							"clock"
+					  )}<div><strong>"Approved without invoice bill" is off for ${esc(
+							paused.join(", ")
+					  )}.</strong>
+						<span>${
+							paused.length === 1 ? "This hospital does" : "These hospitals do"
+						} not share invoice bill files with central, so every claim would look like it has no bill. The check turns back on by itself once bill files are shared.</span></div></div>`
+					: ""
 			}`);
-		this.$dq_top.find('.css-rv-start').on('click', (e) => {
-			const level = $(e.currentTarget).data('level');
-			Object.assign(this.rv, { tab: 'open', level, hospital: '', page: 0 });
+		this.$dq_top.find(".css-rv-start").on("click", (e) => {
+			const level = $(e.currentTarget).data("level");
+			Object.assign(this.rv, { tab: "open", level, hospital: "", page: 0 });
 			this.rv.selected.clear();
 			const queue = this.rv_items().map((r) => r.name);
 			this.open_case(queue, 0);
@@ -1122,23 +1502,38 @@ class CentralSyncStatus {
 		const pages = Math.max(1, Math.ceil(rows.length / PAGE));
 		q.page = Math.min(q.page, pages - 1);
 		const visible = rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
-		const decided = (this.flag_rows || []).filter((r) => r.status !== 'Open').length;
-		this.rv_block.$block.find('h3').text(q.tab === 'open' ? 'Problems to check' : 'Already checked');
-		this.rv_block.$block.find('.css-block-sub').text(q.tab === 'open' ? 'Biggest NWP money first. Click a row to check it, or tick several to decide them together.' : 'Your decisions, latest first. You can open any of them again.');
+		const decided = (this.flag_rows || []).filter((r) => r.status !== "Open").length;
+		this.rv_block.$block
+			.find("h3")
+			.text(q.tab === "open" ? "Problems to check" : "Already checked");
+		this.rv_block.$block
+			.find(".css-block-sub")
+			.text(
+				q.tab === "open"
+					? "Biggest NWP money first. Click a row to check it, or tick several to decide them together."
+					: "Your decisions, latest first. You can open any of them again."
+			);
 
 		const hospitals = {};
 		(this.flag_rows || []).forEach((r) => {
-			if (q.tab === 'open' ? r.status === 'Open' && r.level === q.level : r.status !== 'Open') {
-				const h = r.hospital || r.organization || '—';
+			if (
+				q.tab === "open" ? r.status === "Open" && r.level === q.level : r.status !== "Open"
+			) {
+				const h = r.hospital || r.organization || "—";
 				hospitals[h] = (hospitals[h] || 0) + 1;
 			}
 		});
 		if (q.hospital && !hospitals[q.hospital]) hospitals[q.hospital] = 0;
-		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const check_label = (key) =>
+			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
 		const claims_cell = (r) => {
 			const list = r.claims || [];
-			if (!list.length) return '—';
-			return `${record_link('Patient Claim Form', list[0])}${list.length > 1 ? ` <span class="css-muted">+ ${fmt(list.length - 1)} more</span>` : ''}`;
+			if (!list.length) return "—";
+			return `${record_link("Patient Claim Form", list[0])}${
+				list.length > 1
+					? ` <span class="css-muted">+ ${fmt(list.length - 1)} more</span>`
+					: ""
+			}`;
 		};
 		const n_selected = q.selected.size;
 		const all_page = visible.length && visible.every((r) => q.selected.has(r.name));
@@ -1146,14 +1541,24 @@ class CentralSyncStatus {
 		const levels = `<div class="css-rv-levels" role="tablist">
 			${LEVELS.map((l) => {
 				const n = by(l.key).length;
-				const on = q.tab === 'open' && q.level === l.key;
-				return `<button type="button" role="tab" aria-selected="${on}" class="css-rv-level css-rv-tone-${l.tone} ${on ? 'active' : ''}" data-level="${l.key}">
-					<span class="css-rv-level-top"><span class="css-rv-level-name">${l.key}</span><span class="css-rv-level-n">${fmt(n)}</span></span>
+				const on = q.tab === "open" && q.level === l.key;
+				return `<button type="button" role="tab" aria-selected="${on}" class="css-rv-level css-rv-tone-${
+					l.tone
+				} ${on ? "active" : ""}" data-level="${l.key}">
+					<span class="css-rv-level-top"><span class="css-rv-level-name">${
+						l.key
+					}</span><span class="css-rv-level-n">${fmt(n)}</span></span>
 					<span class="css-rv-level-hint">${esc(l.hint)}</span>
 				</button>`;
-			}).join('')}
-			<button type="button" role="tab" aria-selected="${q.tab === 'checked'}" class="css-rv-level css-rv-tone-done ${q.tab === 'checked' ? 'active' : ''}" data-tab="checked">
-				<span class="css-rv-level-top"><span class="css-rv-level-name">Already checked</span><span class="css-rv-level-n">${fmt(decided)}</span></span>
+			}).join("")}
+			<button type="button" role="tab" aria-selected="${
+				q.tab === "checked"
+			}" class="css-rv-level css-rv-tone-done ${
+			q.tab === "checked" ? "active" : ""
+		}" data-tab="checked">
+				<span class="css-rv-level-top"><span class="css-rv-level-name">Already checked</span><span class="css-rv-level-n">${fmt(
+					decided
+				)}</span></span>
 				<span class="css-rv-level-hint">Your decisions — open any again</span>
 			</button>
 		</div>`;
@@ -1163,129 +1568,199 @@ class CentralSyncStatus {
 				<option value="">All hospitals</option>
 				${Object.keys(hospitals)
 					.sort((a, b) => a.localeCompare(b))
-					.map((h) => `<option value="${esc(h)}" ${q.hospital === h ? 'selected' : ''}>${esc(h)} (${fmt(hospitals[h])})</option>`)
-					.join('')}
+					.map(
+						(h) =>
+							`<option value="${esc(h)}" ${q.hospital === h ? "selected" : ""}>${esc(
+								h
+							)} (${fmt(hospitals[h])})</option>`
+					)
+					.join("")}
 			</select>
-			<span class="css-muted css-rv-count">${fmt(rows.length)} problem${rows.length === 1 ? '' : 's'} · ${fmt(this.claim_count(rows))} claim${this.claim_count(rows) === 1 ? '' : 's'}</span>
+			<span class="css-muted css-rv-count">${fmt(rows.length)} problem${
+			rows.length === 1 ? "" : "s"
+		} · ${fmt(this.claim_count(rows))} claim${this.claim_count(rows) === 1 ? "" : "s"}</span>
 		</div>`;
 
 		const bulk =
-			q.tab === 'open' && n_selected
+			q.tab === "open" && n_selected
 				? `<div class="css-rv-bulk">
 					<span class="css-rv-bulk-n">${fmt(n_selected)} selected</span>
-					${all_page && rows.length > visible.length && n_selected < rows.length ? `<button type="button" class="btn btn-link btn-xs css-rv-every">Select all ${fmt(rows.length)}</button>` : ''}
+					${
+						all_page && rows.length > visible.length && n_selected < rows.length
+							? `<button type="button" class="btn btn-link btn-xs css-rv-every">Select all ${fmt(
+									rows.length
+							  )}</button>`
+							: ""
+					}
 					<input type="text" class="form-control input-sm css-rv-bulk-note" placeholder="One note for all (optional)" aria-label="Note for all selected">
-					${DECISIONS.map((d) => `<button type="button" class="btn btn-sm css-rv-decision css-rv-tone-${d.tone} css-rv-bulk-do" data-status="${d.status}">${esc(d.label)}</button>`).join('')}
+					${DECISIONS.map(
+						(d) =>
+							`<button type="button" class="btn btn-sm css-rv-decision css-rv-tone-${
+								d.tone
+							} css-rv-bulk-do" data-status="${d.status}">${esc(d.label)}</button>`
+					).join("")}
 					<button type="button" class="btn btn-link btn-xs css-rv-bulk-clear">Clear</button>
 				</div>`
-				: '';
+				: "";
 
 		const table = !rows.length
-			? `<div class="css-empty">${icon('check')}<div>${
-					q.tab === 'open' ? `No ${q.level.toLowerCase()} problems left${q.hospital ? ` at ${esc(q.hospital)}` : ''}.` : 'Nothing checked yet.'
-				}</div></div>`
-			: q.tab === 'open'
-				? `<table class="css-table css-rv-table">
+			? `<div class="css-empty">${icon("check")}<div>${
+					q.tab === "open"
+						? `No ${q.level.toLowerCase()} problems left${
+								q.hospital ? ` at ${esc(q.hospital)}` : ""
+						  }.`
+						: "Nothing checked yet."
+			  }</div></div>`
+			: q.tab === "open"
+			? `<table class="css-table css-rv-table">
 					<colgroup><col style="width:44px"><col style="width:22%"><col style="width:16%"><col><col style="width:120px"><col style="width:110px"></colgroup>
 					<thead><tr>
-						<th class="css-rv-cb"><input type="checkbox" class="css-rv-all" ${all_page ? 'checked' : ''} aria-label="Select all on this page"></th>
+						<th class="css-rv-cb"><input type="checkbox" class="css-rv-all" ${
+							all_page ? "checked" : ""
+						} aria-label="Select all on this page"></th>
 						<th>Hospital</th><th>Claims</th><th>What looks wrong</th><th class="css-r">NWP money</th><th></th>
 					</tr></thead>
 					<tbody>${visible
 						.map(
-							(r) => `<tr class="css-rv-row ${q.selected.has(r.name) ? 'selected' : ''}" data-name="${esc(r.name)}">
-						<td class="css-rv-cb"><input type="checkbox" class="css-rv-pick" data-name="${esc(r.name)}" ${q.selected.has(r.name) ? 'checked' : ''} aria-label="Select"></td>
-						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || '—')}</div></td>
+							(r) => `<tr class="css-rv-row ${
+								q.selected.has(r.name) ? "selected" : ""
+							}" data-name="${esc(r.name)}">
+						<td class="css-rv-cb"><input type="checkbox" class="css-rv-pick" data-name="${esc(r.name)}" ${
+								q.selected.has(r.name) ? "checked" : ""
+							} aria-label="Select"></td>
+						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || "—")}</div></td>
 						<td class="css-rv-claims">${claims_cell(r)}</td>
 						<td><div class="css-rv-what">${esc(check_label(r.check_type))}</div>
-							<div class="css-muted css-rv-detail">${esc(r.detail || '')}${r.other_problems && r.other_problems.length ? ` · also: ${esc(r.other_problems.map(check_label).join(', ').toLowerCase())}` : ''}</div></td>
-						<td class="css-r css-rv-money ${r.nwp ? '' : 'css-muted'}">${money(r.nwp)}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-check" data-name="${esc(r.name)}">Check →</button></td>
+							<div class="css-muted css-rv-detail">${esc(r.detail || "")}${
+								r.other_problems && r.other_problems.length
+									? ` · also: ${esc(
+											r.other_problems
+												.map(check_label)
+												.join(", ")
+												.toLowerCase()
+									  )}`
+									: ""
+							}</div></td>
+						<td class="css-r css-rv-money ${r.nwp ? "" : "css-muted"}">${money(r.nwp)}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-check" data-name="${esc(
+							r.name
+						)}">Check →</button></td>
 					</tr>`
 						)
-						.join('')}</tbody>
+						.join("")}</tbody>
 				</table>`
-				: `<table class="css-table css-rv-table">
+			: `<table class="css-table css-rv-table">
 					<colgroup><col style="width:20%"><col style="width:14%"><col><col style="width:26%"><col style="width:120px"></colgroup>
 					<thead><tr><th>Hospital</th><th>Claims</th><th>What looked wrong</th><th>Decision</th><th></th></tr></thead>
 					<tbody>${visible
 						.map(
 							(r) => `<tr>
-						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || '—')}</div></td>
+						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || "—")}</div></td>
 						<td class="css-rv-claims">${claims_cell(r)}</td>
-						<td><div class="css-rv-what">${esc(check_label(r.check_type))}</div><div class="css-muted css-rv-detail">${esc(r.detail || '')}</div></td>
-						<td><span class="css-rv-pill css-rv-tone-${decision_tone(r.status)}">${esc(FLAG_STATUS[r.status] || r.status)}</span>
-							<div class="css-muted css-rv-detail">${esc([r.reviewed_by_name, r.reviewed_on ? fmt_datetime(r.reviewed_on) : ''].filter(Boolean).join(' · '))}</div>
-							${r.resolution_note ? `<div class="css-rv-note-text">“${esc(r.resolution_note)}”</div>` : ''}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-reopen" data-name="${esc(r.name)}">Open again</button></td>
+						<td><div class="css-rv-what">${esc(
+							check_label(r.check_type)
+						)}</div><div class="css-muted css-rv-detail">${esc(
+								r.detail || ""
+							)}</div></td>
+						<td><span class="css-rv-pill css-rv-tone-${decision_tone(r.status)}">${esc(
+								FLAG_STATUS[r.status] || r.status
+							)}</span>
+							<div class="css-muted css-rv-detail">${esc(
+								[
+									r.reviewed_by_name,
+									r.reviewed_on ? fmt_datetime(r.reviewed_on) : "",
+								]
+									.filter(Boolean)
+									.join(" · ")
+							)}</div>
+							${r.resolution_note ? `<div class="css-rv-note-text">“${esc(r.resolution_note)}”</div>` : ""}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-reopen" data-name="${esc(
+							r.name
+						)}">Open again</button></td>
 					</tr>`
 						)
-						.join('')}</tbody>
+						.join("")}</tbody>
 				</table>`;
 
 		const pager =
 			pages > 1
 				? `<div class="css-list-pager">
-					<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${q.page === 0 ? 'disabled' : ''}>Previous</button>
-					<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(Math.min((q.page + 1) * PAGE, rows.length))} of ${fmt(rows.length)}</span>
-					<button type="button" class="btn btn-default btn-xs" data-dir="1" ${q.page >= pages - 1 ? 'disabled' : ''}>Next</button>
+					<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${
+						q.page === 0 ? "disabled" : ""
+					}>Previous</button>
+					<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(
+						Math.min((q.page + 1) * PAGE, rows.length)
+				  )} of ${fmt(rows.length)}</span>
+					<button type="button" class="btn btn-default btn-xs" data-dir="1" ${
+						q.page >= pages - 1 ? "disabled" : ""
+					}>Next</button>
 				</div>`
-				: '';
+				: "";
 
-		this.rv_block.$body.html(`<div class="css-rv">${levels}${toolbar}${bulk}<div class="css-rv-tablewrap">${table}</div>${pager}</div>`);
+		this.rv_block.$body.html(
+			`<div class="css-rv">${levels}${toolbar}${bulk}<div class="css-rv-tablewrap">${table}</div>${pager}</div>`
+		);
 		const $b = this.rv_block.$body;
 		const rerender = () => this.render_review_list(by);
-		$b.find('.css-rv-level').on('click', (e) => {
+		$b.find(".css-rv-level").on("click", (e) => {
 			const $t = $(e.currentTarget);
-			if ($t.data('tab') === 'checked') q.tab = 'checked';
-			else Object.assign(q, { tab: 'open', level: $t.data('level') });
+			if ($t.data("tab") === "checked") q.tab = "checked";
+			else Object.assign(q, { tab: "open", level: $t.data("level") });
 			q.page = 0;
 			q.selected.clear();
 			rerender();
 		});
-		$b.find('.css-rv-hosp').on('change', (e) => {
+		$b.find(".css-rv-hosp").on("change", (e) => {
 			q.hospital = e.target.value;
 			q.page = 0;
 			q.selected.clear();
 			rerender();
 		});
-		$b.find('.css-rv-pick').on('click', (e) => e.stopPropagation()).on('change', (e) => {
-			const name = $(e.currentTarget).data('name');
-			if (e.target.checked) q.selected.add(name);
-			else q.selected.delete(name);
+		$b.find(".css-rv-pick")
+			.on("click", (e) => e.stopPropagation())
+			.on("change", (e) => {
+				const name = $(e.currentTarget).data("name");
+				if (e.target.checked) q.selected.add(name);
+				else q.selected.delete(name);
+				rerender();
+			});
+		$b.find(".css-rv-all").on("change", (e) => {
+			visible.forEach((r) =>
+				e.target.checked ? q.selected.add(r.name) : q.selected.delete(r.name)
+			);
 			rerender();
 		});
-		$b.find('.css-rv-all').on('change', (e) => {
-			visible.forEach((r) => (e.target.checked ? q.selected.add(r.name) : q.selected.delete(r.name)));
-			rerender();
-		});
-		$b.find('.css-rv-every').on('click', () => {
+		$b.find(".css-rv-every").on("click", () => {
 			rows.forEach((r) => q.selected.add(r.name));
 			rerender();
 		});
-		$b.find('.css-rv-bulk-clear').on('click', () => {
+		$b.find(".css-rv-bulk-clear").on("click", () => {
 			q.selected.clear();
 			rerender();
 		});
-		$b.find('.css-rv-bulk-do').on('click', (e) => {
-			const status = $(e.currentTarget).data('status');
-			const note = $b.find('.css-rv-bulk-note').val() || '';
+		$b.find(".css-rv-bulk-do").on("click", (e) => {
+			const status = $(e.currentTarget).data("status");
+			const note = $b.find(".css-rv-bulk-note").val() || "";
 			const names = [...q.selected];
 			const label = (DECISIONS.find((d) => d.status === status) || {}).label || status;
-			frappe.confirm(__('Mark {0} problems as "{1}"?', [fmt(names.length), label]), () => this.save_decision(names, status, note));
+			frappe.confirm(__('Mark {0} problems as "{1}"?', [fmt(names.length), label]), () =>
+				this.save_decision(names, status, note)
+			);
 		});
-		$b.find('.css-rv-row').on('click', (e) => {
-			if ($(e.target).closest('a, input, button').length) return;
+		$b.find(".css-rv-row").on("click", (e) => {
+			if ($(e.target).closest("a, input, button").length) return;
 			const queue = rows.map((r) => r.name);
-			this.open_case(queue, queue.indexOf($(e.currentTarget).data('name')));
+			this.open_case(queue, queue.indexOf($(e.currentTarget).data("name")));
 		});
-		$b.find('.css-rv-check').on('click', (e) => {
+		$b.find(".css-rv-check").on("click", (e) => {
 			const queue = rows.map((r) => r.name);
-			this.open_case(queue, queue.indexOf($(e.currentTarget).data('name')));
+			this.open_case(queue, queue.indexOf($(e.currentTarget).data("name")));
 		});
-		$b.find('.css-rv-reopen').on('click', (e) => this.save_decision([$(e.currentTarget).data('name')], 'Open', null));
-		$b.find('.css-list-pager .btn').on('click', (e) => {
-			q.page += Number($(e.currentTarget).data('dir'));
+		$b.find(".css-rv-reopen").on("click", (e) =>
+			this.save_decision([$(e.currentTarget).data("name")], "Open", null)
+		);
+		$b.find(".css-list-pager .btn").on("click", (e) => {
+			q.page += Number($(e.currentTarget).data("dir"));
 			rerender();
 		});
 	}
@@ -1295,87 +1770,133 @@ class CentralSyncStatus {
 	save_decision(names, status, note) {
 		const single = names.length === 1;
 		const call = single
-			? frappe.xcall(QUALITY_METHOD + 'set_flag_status', { name: names[0], status, resolution_note: note })
-			: frappe.xcall(QUALITY_METHOD + 'set_flags_status', { names: JSON.stringify(names), status, resolution_note: note }, 'POST', {
-					freeze: true,
-					freeze_message: __('Saving…'),
-				});
+			? frappe.xcall(QUALITY_METHOD + "set_flag_status", {
+					name: names[0],
+					status,
+					resolution_note: note,
+			  })
+			: frappe.xcall(
+					QUALITY_METHOD + "set_flags_status",
+					{ names: JSON.stringify(names), status, resolution_note: note },
+					"POST",
+					{
+						freeze: true,
+						freeze_message: __("Saving…"),
+					}
+			  );
 		return call.then(() => {
 			const now = frappe.datetime.now_datetime();
 			const set = new Set(names);
-			const was_open = (this.flag_rows || []).filter((r) => set.has(r.name) && r.status === 'Open').length;
+			const was_open = (this.flag_rows || []).filter(
+				(r) => set.has(r.name) && r.status === "Open"
+			).length;
 			(this.flag_rows || []).forEach((r) => {
 				if (!set.has(r.name)) return;
 				const prev = r.status;
 				r.status = status;
 				if (note !== null && note !== undefined) r.resolution_note = note;
-				r.reviewed_by_name = status === 'Open' ? null : frappe.session.user_fullname;
-				r.reviewed_on = status === 'Open' ? null : now;
-				if (prev !== 'Open' && this.review_week[prev]) this.review_week[prev] -= 1;
+				r.reviewed_by_name = status === "Open" ? null : frappe.session.user_fullname;
+				r.reviewed_on = status === "Open" ? null : now;
+				if (prev !== "Open" && this.review_week[prev]) this.review_week[prev] -= 1;
 			});
-			if (status !== 'Open') this.review_week[status] = (this.review_week[status] || 0) + names.length;
+			if (status !== "Open")
+				this.review_week[status] = (this.review_week[status] || 0) + names.length;
 			this.rv.selected.clear();
 			frappe.show_alert(
-				{ message: status === 'Open' ? __('Opened again') : __('{0} marked as {1}', [single ? __('1 problem') : `${fmt(names.length)} ${__('problems')}`, FLAG_STATUS[status]]), indicator: 'green' },
+				{
+					message:
+						status === "Open"
+							? __("Opened again")
+							: __("{0} marked as {1}", [
+									single
+										? __("1 problem")
+										: `${fmt(names.length)} ${__("problems")}`,
+									FLAG_STATUS[status],
+							  ]),
+					indicator: "green",
+				},
 				3
 			);
 			this.render_review();
 			// Keep the organization popup's counts in step.
-			if (was_open || status === 'Open')
-				frappe.xcall(QUALITY_METHOD + 'get_summary', { organization: this.organization_field.get_value() || undefined }).then((summary) => {
-					this.quality_rows = summary || [];
-					this.render_orgs();
-				});
+			if (was_open || status === "Open")
+				frappe
+					.xcall(QUALITY_METHOD + "get_summary", {
+						organization: this.organization_field.get_value() || undefined,
+					})
+					.then((summary) => {
+						this.quality_rows = summary || [];
+						this.render_orgs();
+					});
 		});
 	}
 
 	// One problem at a time: the card, three big decisions, then the next.
 	open_case(queue, pos) {
-		Object.assign(this.rv, { view: 'case', queue, pos: Math.max(0, pos) });
+		Object.assign(this.rv, { view: "case", queue, pos: Math.max(0, pos) });
 		this.render_case();
-		this.rv_block.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
+		this.rv_block.$block.get(0).scrollIntoView({ behavior: "smooth", block: "start" });
 	}
 
 	close_case() {
-		this.rv.view = 'list';
+		this.rv.view = "list";
 		this.render_review();
 	}
 
 	render_case() {
 		const q = this.rv;
 		const $b = this.rv_block.$body;
-		this.rv_block.$block.find('h3').text('Check one problem at a time');
-		this.rv_block.$block.find('.css-block-sub').text('Look at the claims, pick a decision — the next problem opens by itself.');
+		this.rv_block.$block.find("h3").text("Check one problem at a time");
+		this.rv_block.$block
+			.find(".css-block-sub")
+			.text("Look at the claims, pick a decision — the next problem opens by itself.");
 		// Skip anything already decided (e.g. in another tab) — move on.
 		while (q.pos < q.queue.length) {
 			const row = (this.flag_rows || []).find((r) => r.name === q.queue[q.pos]);
-			if (row && row.status === 'Open') break;
+			if (row && row.status === "Open") break;
 			q.pos += 1;
 		}
 		if (q.pos >= q.queue.length) {
-			$b.html(`<div class="css-rv-finished">${icon('check')}
+			$b.html(`<div class="css-rv-finished">${icon("check")}
 				<div class="css-rv-finished-title">All done for this list</div>
 				<div class="css-muted">Every problem in it has a decision. You can change any of them under "Already checked".</div>
 				<button type="button" class="btn btn-default btn-sm css-rv-back">← Back to the list</button></div>`);
-			$b.find('.css-rv-back').on('click', () => this.close_case());
+			$b.find(".css-rv-back").on("click", () => this.close_case());
 			return;
 		}
 		const row = this.flag_rows.find((r) => r.name === q.queue[q.pos]);
 		const level = LEVELS.find((l) => l.key === row.level) || LEVELS[2];
-		const check = QUALITY_CHECKS.find((c) => c.key === row.check_type) || { label: row.check_type, question: '' };
-		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const check = QUALITY_CHECKS.find((c) => c.key === row.check_type) || {
+			label: row.check_type,
+			question: "",
+		};
+		const check_label = (key) =>
+			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
 		const left = q.queue.length - q.pos;
 		const pct = Math.round((q.pos * 100) / q.queue.length);
 		$b.html(this.skeleton());
 		const token = (this.case_token = (this.case_token || 0) + 1);
-		frappe.xcall(QUALITY_METHOD + 'get_case', { name: row.name }).then((data) => {
-			if (token !== this.case_token || this.rv.view !== 'case') return;
+		frappe.xcall(QUALITY_METHOD + "get_case", { name: row.name }).then((data) => {
+			if (token !== this.case_token || this.rv.view !== "case") return;
 			const claims = (data && data.claims) || [];
-			const doc = (url) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener" class="css-rv-doc-ok">View</a>` : '<span class="css-rv-doc-missing">Missing</span>');
+			const doc = (url) =>
+				url
+					? `<a href="${esc(
+							url
+					  )}" target="_blank" rel="noopener" class="css-rv-doc-ok">View</a>`
+					: '<span class="css-rv-doc-missing">Missing</span>';
 			const wrong = [
 				esc(row.detail || check.label),
-				...(row.other_problems || []).map((p) => `Also: ${esc(check_label(p).toLowerCase())}`),
-				row.nwp ? `NWP is paying <strong>${esc(money(row.nwp))}</strong> on ${claims.length > 1 || (data && data.total_claims > 1) ? 'these claims' : 'this claim'}` : 'NWP paid nothing on these claims',
+				...(row.other_problems || []).map(
+					(p) => `Also: ${esc(check_label(p).toLowerCase())}`
+				),
+				row.nwp
+					? `NWP is paying <strong>${esc(money(row.nwp))}</strong> on ${
+							claims.length > 1 || (data && data.total_claims > 1)
+								? "these claims"
+								: "this claim"
+					  }`
+					: "NWP paid nothing on these claims",
 			];
 			$b.html(`
 				<div class="css-rv-casebar">
@@ -1389,32 +1910,58 @@ class CentralSyncStatus {
 					<div class="css-rv-card-head">
 						<span class="css-rv-pill css-rv-tone-${level.tone}">${level.key}</span>
 						<span class="css-rv-card-title">${esc(check.label)}</span>
-						<span class="css-rv-card-hosp">${icon('building')}${esc(row.hospital || row.organization || '')}${row.organization && row.organization !== row.hospital ? ` <span class="css-muted">· ${esc(row.organization)}</span>` : ''}</span>
+						<span class="css-rv-card-hosp">${icon("building")}${esc(row.hospital || row.organization || "")}${
+				row.organization && row.organization !== row.hospital
+					? ` <span class="css-muted">· ${esc(row.organization)}</span>`
+					: ""
+			}</span>
 					</div>
 					<div class="css-rv-wrong">
 						<div class="css-rv-col-title">What looks wrong</div>
-						<ul>${wrong.map((w) => `<li>${w}</li>`).join('')}</ul>
-						${check.question ? `<div class="css-muted css-rv-rule">This check looks for: ${esc(check.question)}</div>` : ''}
+						<ul>${wrong.map((w) => `<li>${w}</li>`).join("")}</ul>
+						${
+							check.question
+								? `<div class="css-muted css-rv-rule">This check looks for: ${esc(
+										check.question
+								  )}</div>`
+								: ""
+						}
 					</div>
 					<div class="css-rv-claimsbox">
-						<div class="css-rv-col-title">The claim${claims.length === 1 ? '' : 's'}${data && data.total_claims > claims.length ? ` <span class="css-muted">(first ${fmt(claims.length)} of ${fmt(data.total_claims)})</span>` : ''}</div>
+						<div class="css-rv-col-title">The claim${claims.length === 1 ? "" : "s"}${
+				data && data.total_claims > claims.length
+					? ` <span class="css-muted">(first ${fmt(claims.length)} of ${fmt(
+							data.total_claims
+					  )})</span>`
+					: ""
+			}</div>
 						<div class="css-rv-tablewrap"><table class="css-table css-rv-ctable">
 							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Invoice no.</th><th>Invoice bill</th></tr></thead>
 							<tbody>${claims
 								.map(
 									(c) => `<tr>
-								<td>${record_link('Patient Claim Form', c.name)}</td>
-								<td>${esc(c.patient_id || '—')}${c.age || c.gender ? `<div class="css-muted css-rv-detail">${esc([c.age, c.gender].filter(Boolean).join(' · '))}</div>` : ''}</td>
-								<td class="css-nowrap">${c.date_of_visit ? esc(moment(c.date_of_visit).format('D MMM YYYY')) : '—'}</td>
-								<td>${esc(c.type_of_service || '—')}</td>
+								<td>${record_link("Patient Claim Form", c.name)}</td>
+								<td>${esc(c.patient_id || "—")}${
+										c.age || c.gender
+											? `<div class="css-muted css-rv-detail">${esc(
+													[c.age, c.gender].filter(Boolean).join(" · ")
+											  )}</div>`
+											: ""
+									}</td>
+								<td class="css-nowrap">${
+									c.date_of_visit
+										? esc(moment(c.date_of_visit).format("D MMM YYYY"))
+										: "—"
+								}</td>
+								<td>${esc(c.type_of_service || "—")}</td>
 								<td class="css-r css-nowrap">${esc(money(c.total_actual_final_bill_in_rs))}</td>
 								<td class="css-r css-nowrap"><strong>${esc(money(c.apf_contribution))}</strong></td>
-								<td>${esc(c.approval_status || '—')}</td>
-								<td>${esc(c.invoice_number || '—')}</td>
+								<td>${esc(c.approval_status || "—")}</td>
+								<td>${esc(c.invoice_number || "—")}</td>
 								<td>${doc(c.upload_final_bill)}</td>
 							</tr>`
 								)
-								.join('')}</tbody>
+								.join("")}</tbody>
 						</table></div>
 					</div>
 					<div class="css-rv-decide">
@@ -1422,21 +1969,32 @@ class CentralSyncStatus {
 							<input type="text" class="form-control css-rv-note" placeholder="What did you find?">
 						</label>
 						<div class="css-rv-buttons">
-							${DECISIONS.map((d) => `<button type="button" class="btn css-rv-decision css-rv-tone-${d.tone} css-rv-case-do" data-status="${d.status}">${esc(d.label)}</button>`).join('')}
+							${DECISIONS.map(
+								(d) =>
+									`<button type="button" class="btn css-rv-decision css-rv-tone-${
+										d.tone
+									} css-rv-case-do" data-status="${d.status}">${esc(
+										d.label
+									)}</button>`
+							).join("")}
 						</div>
 					</div>
 				</div>`);
-			$b.find('.css-rv-back').on('click', () => this.close_case());
-			$b.find('.css-rv-skip').on('click', () => {
+			$b.find(".css-rv-back").on("click", () => this.close_case());
+			$b.find(".css-rv-skip").on("click", () => {
 				q.pos += 1;
 				this.render_case();
 			});
-			$b.find('.css-rv-case-do').on('click', (e) => {
-				$b.find('.css-rv-case-do').prop('disabled', true);
-				const status = $(e.currentTarget).data('status');
-				this.save_decision([row.name], status, $b.find('.css-rv-note').val() || '')
-					.then(() => this.rv_block.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' }))
-					.catch(() => $b.find('.css-rv-case-do').prop('disabled', false));
+			$b.find(".css-rv-case-do").on("click", (e) => {
+				$b.find(".css-rv-case-do").prop("disabled", true);
+				const status = $(e.currentTarget).data("status");
+				this.save_decision([row.name], status, $b.find(".css-rv-note").val() || "")
+					.then(() =>
+						this.rv_block.$block
+							.get(0)
+							.scrollIntoView({ behavior: "smooth", block: "start" })
+					)
+					.catch(() => $b.find(".css-rv-case-do").prop("disabled", false));
 			});
 		});
 	}
@@ -1445,15 +2003,18 @@ class CentralSyncStatus {
 	// hospital. When the hospital corrects a claim and it syncs again, the
 	// problem is marked fixed on its own.
 	render_send_back() {
-		const rows = (this.flag_rows || []).filter((r) => r.status === 'Ask Hospital');
+		const rows = (this.flag_rows || []).filter((r) => r.status === "Ask Hospital");
 		const groups = {};
 		rows.forEach((r) => {
-			const h = r.hospital || r.organization || '—';
+			const h = r.hospital || r.organization || "—";
 			(groups[h] = groups[h] || []).push(r);
 		});
-		const check_label = (key) => (QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		const check_label = (key) =>
+			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
 		const list = Object.entries(groups).sort((a, b) => b[1].length - a[1].length);
-		this.send_block.$block.find('h3').text(`Send back to the hospital${list.length ? ` (${fmt(list.length)})` : ''}`);
+		this.send_block.$block
+			.find("h3")
+			.text(`Send back to the hospital${list.length ? ` (${fmt(list.length)})` : ""}`);
 		this.send_block.$body.html(
 			list.length
 				? `<table class="css-table css-rv-table">
@@ -1462,36 +2023,67 @@ class CentralSyncStatus {
 					<tbody>${list
 						.map(
 							([h, items]) => `<tr>
-						<td><div class="css-rv-hospital">${esc(h)}</div><div class="css-muted css-rv-detail">${fmt(items.length)} problem${items.length === 1 ? '' : 's'}</div></td>
+						<td><div class="css-rv-hospital">${esc(h)}</div><div class="css-muted css-rv-detail">${fmt(
+								items.length
+							)} problem${items.length === 1 ? "" : "s"}</div></td>
 						<td class="css-r"><strong>${fmt(this.claim_count(items))}</strong></td>
-						<td class="css-rv-detail">${esc([...new Set(items.map((r) => check_label(r.check_type)))].join(' · '))}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-download" data-hospital="${esc(h)}">${icon('download')} Download list</button></td>
+						<td class="css-rv-detail">${esc(
+							[...new Set(items.map((r) => check_label(r.check_type)))].join(" · ")
+						)}</td>
+						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-download" data-hospital="${esc(
+							h
+						)}">${icon("download")} Download list</button></td>
 					</tr>`
 						)
-						.join('')}</tbody>
+						.join("")}</tbody>
 				</table>
 				<p class="css-muted css-rv-foot">When the hospital fixes a claim and it reaches central again, the problem is marked fixed on its own.</p>`
 				: `<div class="css-empty css-rv-empty-small"><div>Nothing sent back yet. Problems you mark "Ask hospital to fix" collect here, one list per hospital.</div></div>`
 		);
-		this.send_block.$body.find('.css-rv-download').on('click', (e) => {
-			const h = String($(e.currentTarget).data('hospital'));
+		this.send_block.$body.find(".css-rv-download").on("click", (e) => {
+			const h = String($(e.currentTarget).data("hospital"));
 			const items = groups[h] || [];
 			download_csv(
-				`fix-list-${h.replace(/[^A-Za-z0-9]+/g, '-')}-${frappe.datetime.now_date()}.csv`,
-				['Hospital', 'Organization', 'Problem', 'Details', 'Claims', 'Note', 'Marked by', 'Marked on'],
-				items.map((r) => [r.hospital, r.organization, check_label(r.check_type), r.detail, (r.claims || []).join(', '), r.resolution_note || '', r.reviewed_by_name || '', r.reviewed_on || ''])
+				`fix-list-${h.replace(/[^A-Za-z0-9]+/g, "-")}-${frappe.datetime.now_date()}.csv`,
+				[
+					"Hospital",
+					"Organization",
+					"Problem",
+					"Details",
+					"Claims",
+					"Note",
+					"Marked by",
+					"Marked on",
+				],
+				items.map((r) => [
+					r.hospital,
+					r.organization,
+					check_label(r.check_type),
+					r.detail,
+					(r.claims || []).join(", "),
+					r.resolution_note || "",
+					r.reviewed_by_name || "",
+					r.reviewed_on || "",
+				])
 			);
 		});
 	}
 
 	rerun_checks() {
-		frappe.confirm(__('Run all data quality checks again now? It looks at every claim and may take a minute.'), () =>
-			frappe
-				.xcall(QUALITY_METHOD + 'recompute_all', {}, 'POST', { freeze: true, freeze_message: __('Checking claims…') })
-				.then(() => {
-					frappe.show_alert({ message: __('Checks re-run'), indicator: 'green' }, 4);
-					this.load_quality();
-				})
+		frappe.confirm(
+			__(
+				"Run all data quality checks again now? It looks at every claim and may take a minute."
+			),
+			() =>
+				frappe
+					.xcall(QUALITY_METHOD + "recompute_all", {}, "POST", {
+						freeze: true,
+						freeze_message: __("Checking claims…"),
+					})
+					.then(() => {
+						frappe.show_alert({ message: __("Checks re-run"), indicator: "green" }, 4);
+						this.load_quality();
+					})
 		);
 	}
 
@@ -1499,19 +2091,31 @@ class CentralSyncStatus {
 		const rows = this.rv_items();
 		download_csv(
 			`data-quality-${frappe.datetime.now_date()}.csv`,
-			['Level', 'Organization', 'Hospital', 'Problem', 'Details', 'Claims', 'NWP money', 'Decision', 'Note', 'Marked by', 'Marked on'],
+			[
+				"Level",
+				"Organization",
+				"Hospital",
+				"Problem",
+				"Details",
+				"Claims",
+				"NWP money",
+				"Decision",
+				"Note",
+				"Marked by",
+				"Marked on",
+			],
 			rows.map((r) => [
 				r.level,
 				r.organization,
 				r.hospital,
 				(QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label || r.check_type,
 				r.detail,
-				(r.claims || []).join(', '),
+				(r.claims || []).join(", "),
 				r.nwp,
 				FLAG_STATUS[r.status] || r.status,
-				r.resolution_note || '',
-				r.reviewed_by_name || '',
-				r.reviewed_on || '',
+				r.resolution_note || "",
+				r.reviewed_by_name || "",
+				r.reviewed_on || "",
 			])
 		);
 	}
@@ -1519,30 +2123,48 @@ class CentralSyncStatus {
 	// Popup list of open flags (used from the organization popup).
 	open_quality_flags(organization, check_type) {
 		const rows = (this.flag_rows || []).filter(
-			(r) => r.status === 'Open' && (!organization || r.organization === organization) && (!check_type || r.check_type === check_type)
+			(r) =>
+				r.status === "Open" &&
+				(!organization || r.organization === organization) &&
+				(!check_type || r.check_type === check_type)
 		);
 		const meta = QUALITY_CHECKS.find((c) => c.key === check_type);
 		this.open_list(
-			`${organization ? `${organization} · ` : ''}${meta ? meta.label : 'Data quality'} · Open flags`,
+			`${organization ? `${organization} · ` : ""}${
+				meta ? meta.label : "Data quality"
+			} · Open flags`,
 			rows,
 			[
-				{ label: 'Hospital', value: (r) => r.hospital || '' },
-				{ label: 'Check', value: (r) => (QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label || r.check_type },
-				{ label: 'Detail', value: (r) => r.detail || '', html: (r) => `<span class="css-reason-text">${esc(r.detail || '')}</span>` },
+				{ label: "Hospital", value: (r) => r.hospital || "" },
 				{
-					label: 'Claims',
-					value: (r) => r.claims_involved || '',
+					label: "Check",
+					value: (r) =>
+						(QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label ||
+						r.check_type,
+				},
+				{
+					label: "Detail",
+					value: (r) => r.detail || "",
+					html: (r) => `<span class="css-reason-text">${esc(r.detail || "")}</span>`,
+				},
+				{
+					label: "Claims",
+					value: (r) => r.claims_involved || "",
 					html: (r) =>
-						(r.claims_involved || '')
-							.split(',')
+						(r.claims_involved || "")
+							.split(",")
 							.map((c) => c.trim())
 							.filter(Boolean)
-							.map((c) => record_link('Patient Claim Form', c))
-							.join(', '),
+							.map((c) => record_link("Patient Claim Form", c))
+							.join(", "),
 				},
-				{ label: 'Flagged at', value: (r) => fmt_datetime(r.flagged_at), date: (r) => r.flagged_at },
+				{
+					label: "Flagged at",
+					value: (r) => fmt_datetime(r.flagged_at),
+					date: (r) => r.flagged_at,
+				},
 			],
-			'To mark these resolved or ignored, use the Data quality tab.'
+			"To mark these resolved or ignored, use the Data quality tab."
 		);
 	}
 
@@ -1560,11 +2182,16 @@ class CentralSyncStatus {
 				deleted: 0,
 			});
 			g.rows.push(row);
-			['total', 'sent', 'pending', 'failed', 'deleted'].forEach((k) => (g[k] += row[k] || 0));
+			["total", "sent", "pending", "failed", "deleted"].forEach(
+				(k) => (g[k] += row[k] || 0)
+			);
 			if (row.reported_at > g.reported_at) g.reported_at = row.reported_at;
 		});
 		// Organizations with failures first, then by name.
-		return Object.values(groups).sort((a, b) => (b.failed > 0) - (a.failed > 0) || a.organization.localeCompare(b.organization));
+		return Object.values(groups).sort(
+			(a, b) =>
+				(b.failed > 0) - (a.failed > 0) || a.organization.localeCompare(b.organization)
+		);
 	}
 
 	render_central_stats() {
@@ -1573,12 +2200,13 @@ class CentralSyncStatus {
 		const attention = rows.filter((o) => o.g.failed).length;
 		const failed = rows.reduce((n, o) => n + o.g.failed, 0);
 		const waiting = rows.reduce((n, o) => n + o.g.pending, 0);
-		const received = (key) => TYPE_LABELS.reduce((n, l) => n + ((this.received[l] || {})[key] || 0), 0);
+		const received = (key) =>
+			TYPE_LABELS.reduce((n, l) => n + ((this.received[l] || {})[key] || 0), 0);
 		const show = (filter) => () => {
 			this.org_filter = filter;
 			this.org_page = 0;
 			this.render_orgs();
-			this.orgs.$block.get(0).scrollIntoView({ behavior: 'smooth', block: 'start' });
+			this.orgs.$block.get(0).scrollIntoView({ behavior: "smooth", block: "start" });
 		};
 		// Every problem card counts hospitals (the same cards listed below);
 		// the line underneath says how many records that means. Clicking a
@@ -1587,37 +2215,44 @@ class CentralSyncStatus {
 		const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
 		this.render_stats(this.$stats, [
 			{
-				key: 'attention',
-				label: 'Hospitals with failed records',
-				icon: 'alert',
+				key: "attention",
+				label: "Hospitals with failed records",
+				icon: "alert",
 				value: attention,
-				note: attention ? `${plural(failed, 'record', 'records')} could not be sent` : 'Nothing failed',
-				tone: attention ? 'danger' : 'ok',
-				action: attention ? show('attention') : null,
+				note: attention
+					? `${plural(failed, "record", "records")} could not be sent`
+					: "Nothing failed",
+				tone: attention ? "danger" : "ok",
+				action: attention ? show("attention") : null,
 			},
 			{
-				key: 'waiting',
-				label: 'Hospitals with records waiting',
-				icon: 'sync',
+				key: "waiting",
+				label: "Hospitals with records waiting",
+				icon: "sync",
 				value: waiting_orgs,
-				note: waiting ? `${plural(waiting, 'record', 'records')} not sent yet` : 'Nothing waiting',
-				tone: waiting_orgs ? 'warn' : 'ok',
-				action: waiting_orgs ? show('waiting') : null,
+				note: waiting
+					? `${plural(waiting, "record", "records")} not sent yet`
+					: "Nothing waiting",
+				tone: waiting_orgs ? "warn" : "ok",
+				action: waiting_orgs ? show("waiting") : null,
 			},
 			{
-				key: 'received',
-				label: 'Records received at central',
-				icon: 'inbox',
-				value: received('total'),
-				note: `From ${plural(rows.length, 'hospital', 'hospitals')}`,
-				tone: 'ok',
+				key: "received",
+				label: "Records received at central",
+				icon: "inbox",
+				value: received("total"),
+				note: `From ${plural(rows.length, "hospital", "hospitals")}`,
+				tone: "ok",
 				action: () => this.open_received(null),
 			},
 		]);
 	}
 
 	is_stale(group) {
-		return group.reported_at && Date.now() - frappe.datetime.str_to_obj(group.reported_at).getTime() > STALE_AFTER_MS;
+		return (
+			group.reported_at &&
+			Date.now() - frappe.datetime.str_to_obj(group.reported_at).getTime() > STALE_AFTER_MS
+		);
 	}
 
 	// Organization × record type matrix. Built to stay usable with hundreds
@@ -1644,10 +2279,10 @@ class CentralSyncStatus {
 	}
 
 	org_filter_match(o, filter) {
-		if (filter === 'attention') return o.g.failed > 0;
-		if (filter === 'waiting') return o.g.pending > 0;
-		if (filter === 'stale') return o.stale;
-		if (filter === 'ok') return !o.g.failed && !o.g.pending && !o.stale;
+		if (filter === "attention") return o.g.failed > 0;
+		if (filter === "waiting") return o.g.pending > 0;
+		if (filter === "stale") return o.stale;
+		if (filter === "ok") return !o.g.failed && !o.g.pending && !o.stale;
 		return true;
 	}
 
@@ -1659,29 +2294,45 @@ class CentralSyncStatus {
 		// opens when a hospital is clicked.
 		// The summary cards above can narrow the list (failed, waiting, not
 		// reporting); "Show all" goes back to every hospital.
-		this.org_filter = this.org_filter || 'all';
+		this.org_filter = this.org_filter || "all";
 		this.org_page = this.org_page || 0;
 		const all = this.org_matrix_rows();
 		const query = this.org_query;
-		const FILTER_LABEL = { attention: 'Hospitals with failed records', waiting: 'Hospitals with records waiting', stale: 'Hospitals not reporting' };
+		const FILTER_LABEL = {
+			attention: "Hospitals with failed records",
+			waiting: "Hospitals with records waiting",
+			stale: "Hospitals not reporting",
+		};
 		const list = all
-			.filter((o) => this.org_filter_match(o, this.org_filter) && (!query || o.name.toLowerCase().includes(query)))
+			.filter(
+				(o) =>
+					this.org_filter_match(o, this.org_filter) &&
+					(!query || o.name.toLowerCase().includes(query))
+			)
 			.sort((a, b) => a.name.localeCompare(b.name));
 		const pages = Math.max(1, Math.ceil(list.length / PAGE));
 		this.org_page = Math.min(this.org_page, pages - 1);
 		const visible = list.slice(this.org_page * PAGE, (this.org_page + 1) * PAGE);
-		this.orgs.$block.find('h3').text(`Hospitals (${fmt(all.length)})`);
+		this.orgs.$block.find("h3").text(`Hospitals (${fmt(all.length)})`);
 
 		this.orgs.$body.html(`
 			<div class="css-matrix-wrap">
 				<div class="css-org-toolbar">
-					<input type="search" class="form-control css-org-find" placeholder="Find hospital" aria-label="Find hospital" value="${esc(this.org_query || '')}">
+					<input type="search" class="form-control css-org-find" placeholder="Find hospital" aria-label="Find hospital" value="${esc(
+						this.org_query || ""
+					)}">
 					<span class="css-muted css-org-hint">Click a hospital to see all its details.</span>
 				</div>
 				${
-					this.org_filter !== 'all'
-						? `<div class="css-showing">Showing: <strong>${esc(FILTER_LABEL[this.org_filter] || '')}</strong> (${fmt(list.length)}) · <button type="button" class="css-inline-link css-show-all">Show all ${fmt(all.length)}</button></div>`
-						: ''
+					this.org_filter !== "all"
+						? `<div class="css-showing">Showing: <strong>${esc(
+								FILTER_LABEL[this.org_filter] || ""
+						  )}</strong> (${fmt(
+								list.length
+						  )}) · <button type="button" class="css-inline-link css-show-all">Show all ${fmt(
+								all.length
+						  )}</button></div>`
+						: ""
 				}
 				${
 					list.length
@@ -1689,59 +2340,73 @@ class CentralSyncStatus {
 								.map((o) => {
 									// Card shows only the hospital name; clicking it opens the
 									// hospital's details.
-									return `<button type="button" class="css-ocard" data-org="${esc(o.name)}" title="${esc(o.name)}">
-										<span class="css-ocard-avatar" aria-hidden="true">${icon('building')}</span>
+									return `<button type="button" class="css-ocard" data-org="${esc(
+										o.name
+									)}" title="${esc(o.name)}">
+										<span class="css-ocard-avatar" aria-hidden="true">${icon("building")}</span>
 										<span class="css-ocard-name">${esc(o.name)}</span>
 									</button>`;
 								})
-								.join('')}</div>
+								.join("")}</div>
 						${
 							pages > 1
 								? `<div class="css-list-pager">
-									<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${this.org_page === 0 ? 'disabled' : ''}>Previous</button>
-									<span class="css-muted">${fmt(this.org_page * PAGE + 1)}–${fmt(Math.min((this.org_page + 1) * PAGE, list.length))} of ${fmt(list.length)}</span>
-									<button type="button" class="btn btn-default btn-xs" data-dir="1" ${this.org_page >= pages - 1 ? 'disabled' : ''}>Next</button>
+									<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${
+										this.org_page === 0 ? "disabled" : ""
+									}>Previous</button>
+									<span class="css-muted">${fmt(this.org_page * PAGE + 1)}–${fmt(
+										Math.min((this.org_page + 1) * PAGE, list.length)
+								  )} of ${fmt(list.length)}</span>
+									<button type="button" class="btn btn-default btn-xs" data-dir="1" ${
+										this.org_page >= pages - 1 ? "disabled" : ""
+									}>Next</button>
 								</div>`
-								: ''
+								: ""
 						}`
-						: `<div class="css-empty">${icon('building')}<div>${query ? 'No organization matches that name.' : 'No organization in this group.'}</div></div>`
+						: `<div class="css-empty">${icon("building")}<div>${
+								query
+									? "No organization matches that name."
+									: "No organization in this group."
+						  }</div></div>`
 				}
 			</div>`);
 
 		const $b = this.orgs.$body;
-		$b.find('.css-seg').on('click', (e) => {
-			this.org_filter = $(e.currentTarget).data('filter');
+		$b.find(".css-seg").on("click", (e) => {
+			this.org_filter = $(e.currentTarget).data("filter");
 			this.org_page = 0;
 			this.render_orgs();
 		});
-		$b.find('.css-org-find').on('input', (e) => {
+		$b.find(".css-org-find").on("input", (e) => {
 			const pos = e.target.selectionStart;
 			this.org_query = e.target.value.trim().toLowerCase();
 			this.org_page = 0;
 			this.render_orgs();
-			const el = this.orgs.$body.find('.css-org-find').get(0);
+			const el = this.orgs.$body.find(".css-org-find").get(0);
 			el.focus();
 			el.setSelectionRange(pos, pos);
 		});
-		$b.find('.css-org-sort select').on('change', (e) => {
+		$b.find(".css-org-sort select").on("change", (e) => {
 			this.org_sort = e.target.value;
 			this.org_page = 0;
 			this.render_orgs();
 		});
-		$b.find('.css-show-all').on('click', () => {
-			this.org_filter = 'all';
+		$b.find(".css-show-all").on("click", () => {
+			this.org_filter = "all";
 			this.org_page = 0;
 			this.render_orgs();
 		});
-		$b.find('.css-list-pager .btn').on('click', (e) => {
-			this.org_page += Number($(e.currentTarget).data('dir'));
+		$b.find(".css-list-pager .btn").on("click", (e) => {
+			this.org_page += Number($(e.currentTarget).data("dir"));
 			this.render_orgs();
 		});
 		const find = (name) => all.find((o) => o.name === name);
-		$b.find('.css-ocard').on('click', (e) => this.open_org_detail(find($(e.currentTarget).data('org')).g));
-		$b.find('.css-org-link').on('click keydown', (e) => {
-			if (e.type === 'keydown' && e.key !== 'Enter') return;
-			this.open_org_detail(find($(e.currentTarget).data('org')).g);
+		$b.find(".css-ocard").on("click", (e) =>
+			this.open_org_detail(find($(e.currentTarget).data("org")).g)
+		);
+		$b.find(".css-org-link").on("click keydown", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			this.open_org_detail(find($(e.currentTarget).data("org")).g);
 		});
 	}
 
@@ -1749,7 +2414,7 @@ class CentralSyncStatus {
 	// number opens its records), why things are waiting/failed, and its
 	// open data quality flags.
 	open_org_detail(g) {
-		this.fetch('get_org_amounts', { organization: g.organization }, 'GET')
+		this.fetch("get_org_amounts", { organization: g.organization }, "GET")
 			.catch(() => null)
 			.then((amounts) => this.render_org_detail(g, amounts));
 	}
@@ -1759,21 +2424,26 @@ class CentralSyncStatus {
 		const amount_of = (type) => {
 			if (!amounts || !amounts[type]) return null;
 			const after = amounts[type].after || {};
-			return type === 'Claim Form' ? after.nwp : after.amount;
+			return type === "Claim Form" ? after.nwp : after.amount;
 		};
 		const dialog = new frappe.ui.Dialog({
 			title: g.organization,
-			size: 'extra-large',
-			fields: [{ fieldtype: 'HTML', fieldname: 'body' }],
+			size: "extra-large",
+			fields: [{ fieldtype: "HTML", fieldname: "body" }],
 		});
-		dialog.$wrapper.addClass('css-org-dialog'); // almost full screen width
+		dialog.$wrapper.addClass("css-org-dialog"); // almost full screen width
 		const attrs = (row, kind) =>
-			`data-doctype="${esc(row.reference_doctype)}" data-label="${esc(row.type)}" data-kind="${kind}" data-total="${row.total}"`;
+			`data-doctype="${esc(row.reference_doctype)}" data-label="${esc(
+				row.type
+			)}" data-kind="${kind}" data-total="${row.total}"`;
 		// Every record type, always: a type the organization's site has not
 		// reported still shows, so nothing central holds goes missing here.
 		const rows = TYPE_LABELS.map((label) => {
 			const r = g.rows.find((x) => x.type === label);
-			const amount = label === 'Registration' ? '<span class="css-zero">—</span>' : esc(money(amount_of(label)));
+			const amount =
+				label === "Registration"
+					? '<span class="css-zero">—</span>'
+					: esc(money(amount_of(label)));
 			if (!r)
 				return `
 			<tr>
@@ -1784,25 +2454,31 @@ class CentralSyncStatus {
 			</tr>`;
 			return `
 			<tr>
-				<td>${type_text(r.type)}${r.reason ? `<div class="css-org-reason">${esc(r.reason)}</div>` : ''}</td>
+				<td>${type_text(r.type)}${
+				r.reason ? `<div class="css-org-reason">${esc(r.reason)}</div>` : ""
+			}</td>
 				<td class="css-r css-total">${fmt((r.total || 0) + (r.deleted || 0))}</td>
-				<td class="css-r">${num_link(r.sent, attrs(r, 'records'), 'ok')}</td>
-				<td class="css-r">${num_link(r.pending, attrs(r, 'Pending'), 'warn')}</td>
-				<td class="css-r">${num_link(r.failed, attrs(r, 'Failed'), 'danger')}</td>
-				<td class="css-r">${num_link(r.deleted, attrs(r, 'deleted'), 'danger')}</td>
-				<td class="css-r">${num_link(r.total, attrs(r, 'records'))}</td>
+				<td class="css-r">${num_link(r.sent, attrs(r, "records"), "ok")}</td>
+				<td class="css-r">${num_link(r.pending, attrs(r, "Pending"), "warn")}</td>
+				<td class="css-r">${num_link(r.failed, attrs(r, "Failed"), "danger")}</td>
+				<td class="css-r">${num_link(r.deleted, attrs(r, "deleted"), "danger")}</td>
+				<td class="css-r">${num_link(r.total, attrs(r, "records"))}</td>
 				<td class="css-r css-money">${amount}</td>
 			</tr>`;
-		}).join('');
-		const unknown = amounts ? Object.values(amounts).reduce((n, a) => n + (a.unknown || 0), 0) : 0;
+		}).join("");
+		const unknown = amounts
+			? Object.values(amounts).reduce((n, a) => n + (a.unknown || 0), 0)
+			: 0;
 		const money_row = (label, type, key) => {
 			const a = (amounts || {})[type] || {};
 			const get = (part) => (a[part] || {})[key];
 			return `<tr>
 				<td>${esc(label)}</td>
-				<td class="css-r css-money">${esc(money(get('before')))}</td>
-				<td class="css-r css-money ${get('deleted') ? 'css-text-danger' : 'css-muted'}">${get('deleted') ? '− ' + esc(money(get('deleted'))) : '—'}</td>
-				<td class="css-r css-money">${esc(money(get('after')))}</td>
+				<td class="css-r css-money">${esc(money(get("before")))}</td>
+				<td class="css-r css-money ${get("deleted") ? "css-text-danger" : "css-muted"}">${
+				get("deleted") ? "− " + esc(money(get("deleted"))) : "—"
+			}</td>
+				<td class="css-r css-money">${esc(money(get("after")))}</td>
 			</tr>`;
 		};
 		const amount_cards = amounts
@@ -1811,57 +2487,74 @@ class CentralSyncStatus {
 				<table class="css-table">
 					<thead><tr><th>Amount</th><th class="css-r">Before deleting</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
 					<tbody>
-						${money_row('Total bill (claims)', 'Claim Form', 'bill')}
-						${money_row('NWP contribution (claims)', 'Claim Form', 'nwp')}
-						${money_row('Budget', 'Budget', 'amount')}
-						${money_row('Disbursed', 'Disbursement', 'amount')}
+						${money_row("Total bill (claims)", "Claim Form", "bill")}
+						${money_row("NWP contribution (claims)", "Claim Form", "nwp")}
+						${money_row("Budget", "Budget", "amount")}
+						${money_row("Disbursed", "Disbursement", "amount")}
 					</tbody>
 				</table>
 			   </div>
 			   ${
 					unknown
-						? `<p class="css-muted css-dialog-foot">${fmt(unknown)} older deletion${unknown === 1 ? ' was' : 's were'} logged before amounts were saved, so ${unknown === 1 ? 'its' : 'their'} amount is not in "Deleted".</p>`
-						: ''
+						? `<p class="css-muted css-dialog-foot">${fmt(unknown)} older deletion${
+								unknown === 1 ? " was" : "s were"
+						  } logged before amounts were saved, so ${
+								unknown === 1 ? "its" : "their"
+						  } amount is not in "Deleted".</p>`
+						: ""
 				}`
-			: '';
+			: "";
 		const checks = this.quality_denied
-			? ''
+			? ""
 			: `<h4 class="css-dialog-heading">Data quality — open flags</h4>
 			   <div class="css-quality-grid css-quality-compact">${QUALITY_CHECKS.map((c) => {
-						const open = this.quality_open(g.organization, c.key);
-						return `<button type="button" class="css-quality-card css-tone-${open ? c.tone : 'ok'}" data-check="${esc(c.key)}" ${open ? '' : 'disabled'}>
+					const open = this.quality_open(g.organization, c.key);
+					return `<button type="button" class="css-quality-card css-tone-${
+						open ? c.tone : "ok"
+					}" data-check="${esc(c.key)}" ${open ? "" : "disabled"}>
 							<div class="css-quality-head"><span class="css-quality-label">${esc(c.label)}</span></div>
 							<div class="css-quality-value">${fmt(open)}</div>
 						</button>`;
-					}).join('')}</div>`;
+				}).join("")}</div>`;
 		dialog.fields_dict.body.$wrapper.html(`
 			<div class="css-page">
 				<div class="css-org-detail-meta">
-					Last reported ${esc(fmt_datetime(g.reported_at))}${this.is_stale(g) ? ' <span class="css-pill css-pill-warn">Old — no report for over 2 days</span>' : ''}
+					Last reported ${esc(fmt_datetime(g.reported_at))}${
+			this.is_stale(g)
+				? ' <span class="css-pill css-pill-warn">Old — no report for over 2 days</span>'
+				: ""
+		}
 				</div>
 				<div class="css-org-stats css-org-stats-wide">
 					${[
-						['Total on their site', g.total + g.deleted, 'before'],
-						['Shared with central', g.sent],
-						['Waiting', g.pending],
-						['Failed', g.failed],
-						['Deleted', g.deleted, 'deleted'],
-						['Left after deleting', g.total, 'after'],
+						["Total on their site", g.total + g.deleted, "before"],
+						["Shared with central", g.sent],
+						["Waiting", g.pending],
+						["Failed", g.failed],
+						["Deleted", g.deleted, "deleted"],
+						["Left after deleting", g.total, "after"],
 					]
 						.map(([l, v, part]) => {
 							// Money under the count: claims' total bill and NWP contribution.
-							const claim = part && amounts ? (amounts['Claim Form'] || {})[part] || {} : null;
+							const claim =
+								part && amounts ? (amounts["Claim Form"] || {})[part] || {} : null;
 							const money_lines = claim
-								? `<div class="css-org-stat-money"><span>Bill</span> ${esc(money(claim.bill))}</div>
+								? `<div class="css-org-stat-money"><span>Bill</span> ${esc(
+										money(claim.bill)
+								  )}</div>
 								   <div class="css-org-stat-money"><span>NWP</span> ${esc(money(claim.nwp))}</div>`
-								: '';
+								: "";
 							// Deleted box opens the deletion list (shows who deleted each record).
-							if (part === 'deleted' && v > 0) {
-								return `<button type="button" class="css-org-stat css-who-open" title="See who deleted"><div class="css-org-stat-label">${l} ↗</div><div class="css-org-stat-value">${fmt(v)}</div>${money_lines}</button>`;
+							if (part === "deleted" && v > 0) {
+								return `<button type="button" class="css-org-stat css-who-open" title="See who deleted"><div class="css-org-stat-label">${l} ↗</div><div class="css-org-stat-value">${fmt(
+									v
+								)}</div>${money_lines}</button>`;
 							}
-							return `<div class="css-org-stat"><div class="css-org-stat-label">${l}</div><div class="css-org-stat-value">${fmt(v)}</div>${money_lines}</div>`;
+							return `<div class="css-org-stat"><div class="css-org-stat-label">${l}</div><div class="css-org-stat-value">${fmt(
+								v
+							)}</div>${money_lines}</div>`;
 						})
-						.join('')}
+						.join("")}
 				</div>
 				<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
 				<div class="css-list-table">
@@ -1875,14 +2568,18 @@ class CentralSyncStatus {
 				<p class="css-muted css-dialog-foot">Amount left: NWP contribution for claims, total budget for budgets, disbursed amount for disbursements.</p>
 			</div>`);
 		const $w = dialog.fields_dict.body.$wrapper;
-		$w.find('.css-num').on('click', (e) => {
+		$w.find(".css-num").on("click", (e) => {
 			const $btn = $(e.currentTarget);
-			this.open_frappe_list(g.organization, $btn.data('doctype'), $btn.data('kind'));
+			this.open_frappe_list(g.organization, $btn.data("doctype"), $btn.data("kind"));
 		});
-		$w.find('.css-who-open').on('click', () => this.open_frappe_list(g.organization, '', 'deleted-all'));
-		$w.find('.css-quality-card').on('click', (e) => {
-			const query = `organization=${encodeURIComponent(g.organization)}&check_type=${encodeURIComponent($(e.currentTarget).data('check'))}&status=Open`;
-			window.open(`/app/claim-quality-flag?${query}`, '_blank', 'noopener');
+		$w.find(".css-who-open").on("click", () =>
+			this.open_frappe_list(g.organization, "", "deleted-all")
+		);
+		$w.find(".css-quality-card").on("click", (e) => {
+			const query = `organization=${encodeURIComponent(
+				g.organization
+			)}&check_type=${encodeURIComponent($(e.currentTarget).data("check"))}&status=Open`;
+			window.open(`/app/claim-quality-flag?${query}`, "_blank", "noopener");
 		});
 		dialog.show();
 	}
@@ -1892,21 +2589,21 @@ class CentralSyncStatus {
 	// waiting / failed details the organization reported (with reasons).
 	open_frappe_list(organization, doctype, kind) {
 		let target = doctype;
-		let filters = { [ORG_FIELD[doctype] || 'organization']: organization };
-		if (kind === 'deleted-all') {
-			target = 'Central Sync Deletion Log';
+		let filters = { [ORG_FIELD[doctype] || "organization"]: organization };
+		if (kind === "deleted-all") {
+			target = "Central Sync Deletion Log";
 			filters = { organization };
-		} else if (kind === 'deleted') {
-			target = 'Central Sync Deletion Log';
+		} else if (kind === "deleted") {
+			target = "Central Sync Deletion Log";
 			filters = { organization, reference_doctype: doctype };
-		} else if (kind === 'Pending' || kind === 'Failed') {
-			target = 'Org Sync Status Detail';
+		} else if (kind === "Pending" || kind === "Failed") {
+			target = "Org Sync Status Detail";
 			filters = { organization, reference_doctype: doctype, status: kind };
 		}
 		const query = Object.entries(filters)
 			.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-			.join('&');
-		window.open(`/app/${frappe.router.slug(target)}?${query}`, '_blank', 'noopener');
+			.join("&");
+		window.open(`/app/${frappe.router.slug(target)}?${query}`, "_blank", "noopener");
 	}
 
 	// One row per record type, laid out like "Sync progress by record type"
@@ -1915,83 +2612,125 @@ class CentralSyncStatus {
 	// or was deleted after reaching central.
 	render_received_types() {
 		const sum_reported = (label, key) =>
-			(this.org_rows || []).filter((r) => r.type === label).reduce((n, r) => n + (r[key] || 0), 0);
-		const value = (label, key) => (key === 'received' ? (this.received[label] || {}).total || 0 : sum_reported(label, key));
+			(this.org_rows || [])
+				.filter((r) => r.type === label)
+				.reduce((n, r) => n + (r[key] || 0), 0);
+		const value = (label, key) =>
+			key === "received"
+				? (this.received[label] || {}).total || 0
+				: sum_reported(label, key);
 		const total = (key) => TYPE_LABELS.reduce((n, l) => n + value(l, key), 0);
-		const plain = (v, tone) => (v ? `<span class="${tone ? `css-text-${tone}` : ''}">${fmt(v)}</span>` : '<span class="css-zero">0</span>');
+		const plain = (v, tone) =>
+			v
+				? `<span class="${tone ? `css-text-${tone}` : ""}">${fmt(v)}</span>`
+				: '<span class="css-zero">0</span>';
 		const row = (label) => `
 			<tr>
 				<td>
 					<div class="css-type-cell">
 						<span class="css-type-icon" style="--css-type:${TYPE_COLORS[label]}">${esc(label.charAt(0))}</span>
-						<div><div class="css-type-name">${esc(label)}</div><div class="css-type-sub">${esc(LABEL_TO_DOCTYPE[label])}</div></div>
+						<div><div class="css-type-name">${esc(label)}</div><div class="css-type-sub">${esc(
+			LABEL_TO_DOCTYPE[label]
+		)}</div></div>
 					</div>
 				</td>
-				<td class="css-r">${chip_link(value(label, 'received'), `data-label="${esc(label)}"`, 'ok')}</td>
-				<td class="css-r">${plain(value(label, 'pending'), 'amber')}</td>
-				<td class="css-r">${plain(value(label, 'failed'), 'danger')}</td>
-				<td class="css-r">${plain(value(label, 'deleted'))}</td>
+				<td class="css-r">${chip_link(value(label, "received"), `data-label="${esc(label)}"`, "ok")}</td>
+				<td class="css-r">${plain(value(label, "pending"), "amber")}</td>
+				<td class="css-r">${plain(value(label, "failed"), "danger")}</td>
+				<td class="css-r">${plain(value(label, "deleted"))}</td>
 			</tr>`;
 		this.types.$body.html(`
 			<table class="css-table css-types-table">
 				<colgroup><col style="width:32%"><col style="width:17%"><col style="width:17%"><col style="width:17%"><col style="width:17%"></colgroup>
 				<thead><tr><th>Record type</th><th class="css-r">Received at central</th><th class="css-r">Waiting at organizations</th><th class="css-r">Failed at organizations</th><th class="css-r">Deleted</th></tr></thead>
-				<tbody>${TYPE_LABELS.map(row).join('')}</tbody>
+				<tbody>${TYPE_LABELS.map(row).join("")}</tbody>
 				<tfoot><tr>
 					<td>All types</td>
-					<td class="css-r">${fmt(total('received'))}</td>
-					<td class="css-r">${fmt(total('pending'))}</td>
-					<td class="css-r">${fmt(total('failed'))}</td>
-					<td class="css-r">${fmt(total('deleted'))}</td>
+					<td class="css-r">${fmt(total("received"))}</td>
+					<td class="css-r">${fmt(total("pending"))}</td>
+					<td class="css-r">${fmt(total("failed"))}</td>
+					<td class="css-r">${fmt(total("deleted"))}</td>
 				</tr></tfoot>
 			</table>`);
-		this.types.$body.find('.css-chip-btn').on('click', (e) => this.open_received($(e.currentTarget).data('label')));
+		this.types.$body
+			.find(".css-chip-btn")
+			.on("click", (e) => this.open_received($(e.currentTarget).data("label")));
 	}
 
 	render_central_footer() {
 		const d = this.central_deletions;
 		this.$footer.empty();
 		this.footer_tile(
-			'trash',
-			'Deletions received',
-			`${fmt(d.total)} in total · ${fmt(d.this_month)} this month · removed on request of an organization`,
-			() => this.open_central_deletions(this.organization_field.get_value() || '', '', 'All types'),
-			'rose'
+			"trash",
+			"Deletions received",
+			`${fmt(d.total)} in total · ${fmt(
+				d.this_month
+			)} this month · removed on request of an organization`,
+			() =>
+				this.open_central_deletions(
+					this.organization_field.get_value() || "",
+					"",
+					"All types"
+				),
+			"rose"
 		);
 	}
 
 	received_columns() {
 		return [
-			{ label: 'Record', value: (r) => r.record, html: (r) => record_link(r.doctype, r.record) },
-			{ label: 'Type', value: (r) => r.type, html: (r) => type_text(r.type) },
-			{ label: 'Organization', value: (r) => r.organization || '' },
-			{ label: 'Hospital', value: (r) => r.hospital || '' },
-			{ label: 'Received At', value: (r) => fmt_datetime(r.received_at) },
+			{
+				label: "Record",
+				value: (r) => r.record,
+				html: (r) => record_link(r.doctype, r.record),
+			},
+			{ label: "Type", value: (r) => r.type, html: (r) => type_text(r.type) },
+			{ label: "Organization", value: (r) => r.organization || "" },
+			{ label: "Hospital", value: (r) => r.hospital || "" },
+			{ label: "Received At", value: (r) => fmt_datetime(r.received_at) },
 		];
 	}
 
 	open_received(label) {
-		const filters = this.central_filters({ reference_doctype: label ? LABEL_TO_DOCTYPE[label] : '' });
-		this.fetch('get_central_records', { filters }).then((rows) =>
-			this.open_list(`${label || 'All types'} · Received`, rows || [], this.received_columns())
+		const filters = this.central_filters({
+			reference_doctype: label ? LABEL_TO_DOCTYPE[label] : "",
+		});
+		this.fetch("get_central_records", { filters }).then((rows) =>
+			this.open_list(
+				`${label || "All types"} · Received`,
+				rows || [],
+				this.received_columns()
+			)
 		);
 	}
 
 	// Central only holds what has reached it, so a Total click lists the
 	// received records and says when the organization reports more.
 	open_org_records(organization, doctype, label, total) {
-		this.fetch('get_central_records', { filters: { organization, reference_doctype: doctype } }).then((rows) => {
+		this.fetch("get_central_records", {
+			filters: { organization, reference_doctype: doctype },
+		}).then((rows) => {
 			rows = rows || [];
 			const note =
 				total && rows.length < total
-					? `${organization} reports ${fmt(total)} in total — only the ${fmt(rows.length)} that have reached central can be listed.`
-					: '';
-			this.open_list(`${organization} · ${label} · Received`, rows, this.received_columns(), note);
+					? `${organization} reports ${fmt(total)} in total — only the ${fmt(
+							rows.length
+					  )} that have reached central can be listed.`
+					: "";
+			this.open_list(
+				`${organization} · ${label} · Received`,
+				rows,
+				this.received_columns(),
+				note
+			);
 		});
 	}
 
 	open_org_report(organization, doctype, label, status) {
-		this.fetch('get_org_status_detail', { organization, reference_doctype: doctype, status }).then((rows) =>
+		this.fetch("get_org_status_detail", {
+			organization,
+			reference_doctype: doctype,
+			status,
+		}).then((rows) =>
 			this.reason_list(
 				`${organization} · ${label} · ${STATUS_LABEL[status]}`,
 				(rows || []).map((r) => ({ ...r, type: label }))
@@ -2000,23 +2739,46 @@ class CentralSyncStatus {
 	}
 
 	open_central_deletions(organization, doctype, label) {
-		this.fetch('get_central_deletions', { filters: { organization, reference_doctype: doctype } }).then((rows) =>
-			this.open_list(`${organization || 'All organizations'} · ${label} · Deleted`, rows || [], [
-				{ label: 'Record', value: (r) => r.record },
-				{ label: 'Type', value: (r) => r.type, html: (r) => type_text(r.type) },
-				{ label: 'Organization', value: (r) => r.organization || '' },
-				{ label: 'Deleted at', value: (r) => fmt_datetime(r.deleted_at), date: (r) => r.deleted_at },
-				{ label: 'Deleted by', value: (r) => r.deleted_by || '', html: (r) => (r.deleted_by ? esc(r.deleted_by) : '<span class="css-muted">Not reported</span>') },
-			])
+		this.fetch("get_central_deletions", {
+			filters: { organization, reference_doctype: doctype },
+		}).then((rows) =>
+			this.open_list(
+				`${organization || "All organizations"} · ${label} · Deleted`,
+				rows || [],
+				[
+					{ label: "Record", value: (r) => r.record },
+					{ label: "Type", value: (r) => r.type, html: (r) => type_text(r.type) },
+					{ label: "Organization", value: (r) => r.organization || "" },
+					{
+						label: "Deleted at",
+						value: (r) => fmt_datetime(r.deleted_at),
+						date: (r) => r.deleted_at,
+					},
+					{
+						label: "Deleted by",
+						value: (r) => r.deleted_by || "",
+						html: (r) =>
+							r.deleted_by
+								? esc(r.deleted_by)
+								: '<span class="css-muted">Not reported</span>',
+					},
+				]
+			)
 		);
 	}
 
 	export_central() {
-		this.fetch('get_central_records', { filters: this.central_filters() }).then((rows) =>
+		this.fetch("get_central_records", { filters: this.central_filters() }).then((rows) =>
 			download_csv(
 				`central-received-${frappe.datetime.now_date()}.csv`,
-				['Record', 'Type', 'Organization', 'Hospital', 'Received At'],
-				(rows || []).map((r) => [r.record, r.type, r.organization || '', r.hospital || '', r.received_at || ''])
+				["Record", "Type", "Organization", "Hospital", "Received At"],
+				(rows || []).map((r) => [
+					r.record,
+					r.type,
+					r.organization || "",
+					r.hospital || "",
+					r.received_at || "",
+				])
 			)
 		);
 	}
@@ -2024,9 +2786,9 @@ class CentralSyncStatus {
 	// ---------- styles: Frappe's own tokens, so it matches Desk and dark mode ----------
 
 	ensure_style() {
-		if (document.getElementById('css-sync-style-v2')) return;
-		const style = document.createElement('style');
-		style.id = 'css-sync-style-v2';
+		if (document.getElementById("css-sync-style-v2")) return;
+		const style = document.createElement("style");
+		style.id = "css-sync-style-v2";
 		style.textContent = `
 .css-page{color:var(--text-color);font-size:13px;padding-bottom:24px;}
 .css-page *{box-sizing:border-box;}

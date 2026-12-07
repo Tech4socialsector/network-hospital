@@ -214,7 +214,9 @@ def _resolve_claim_links(data, source_org=None):
 		# Rates) — same as every other link on this claim, can be brand new
 		# to central the first time this organization's data arrives.
 		if row.get("service"):
-			row["service"] = _get_or_create_link("Service List and Rates", row["service"], source_org=source_org)
+			row["service"] = _get_or_create_link(
+				"Service List and Rates", row["service"], source_org=source_org
+			)
 
 
 def _resolve_budget_links(data, source_org=None):
@@ -466,7 +468,10 @@ def delete_record(doctype: str, source_name: str, deleted_by: str | None = None)
 		# copy just before deleting it — so "before / after deleting" totals
 		# stay possible on Central Sync Status once the record is gone.
 		amount_field, bill_field = DELETED_AMOUNT_FIELDS.get(doctype, (None, None))
-		amounts = frappe.db.get_value(doctype, name, [f for f in (amount_field, bill_field) if f], as_dict=True) or {}
+		amounts = (
+			frappe.db.get_value(doctype, name, [f for f in (amount_field, bill_field) if f], as_dict=True)
+			or {}
+		)
 		frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
 		# Central had no visibility at all into deletions before this —
 		# logged purely so a central user can SEE what was removed and by
