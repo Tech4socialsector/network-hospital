@@ -60,8 +60,8 @@ const QUALITY_CHECKS = [
 	},
 	{
 		key: "Approved Missing Document",
-		label: "Approved without documents",
-		question: "Claim approved but the prescription or final bill is missing",
+		label: "Approved without invoice bill",
+		question: "Claim approved but the invoice bill (final bill) is not uploaded",
 		icon: "alert",
 		tone: "danger",
 	},
@@ -1478,12 +1478,12 @@ class CentralSyncStatus {
 				paused.length
 					? `<div class="css-rv-note">${icon(
 							"clock"
-					  )}<div><strong>"Approved without documents" is off for ${esc(
+					  )}<div><strong>"Approved without invoice bill" is off for ${esc(
 							paused.join(", ")
 					  )}.</strong>
 						<span>${
 							paused.length === 1 ? "This hospital does" : "These hospitals do"
-						} not share prescription and bill files with central, so every claim would look like it has no documents. The check turns back on by itself once files are shared.</span></div></div>`
+						} not share invoice bill files with central, so every claim would look like it has no bill. The check turns back on by itself once bill files are shared.</span></div></div>`
 					: ""
 			}`);
 		this.$dq_top.find(".css-rv-start").on("click", (e) => {
@@ -1936,7 +1936,7 @@ class CentralSyncStatus {
 					: ""
 			}</div>
 						<div class="css-rv-tablewrap"><table class="css-table css-rv-ctable">
-							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Prescription</th><th>Final bill</th></tr></thead>
+							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Invoice no.</th><th>Invoice bill</th></tr></thead>
 							<tbody>${claims
 								.map(
 									(c) => `<tr>
@@ -1957,7 +1957,7 @@ class CentralSyncStatus {
 								<td class="css-r css-nowrap">${esc(money(c.total_actual_final_bill_in_rs))}</td>
 								<td class="css-r css-nowrap"><strong>${esc(money(c.apf_contribution))}</strong></td>
 								<td>${esc(c.approval_status || "—")}</td>
-								<td>${doc(c.upload_prescription)}</td>
+								<td>${esc(c.invoice_number || "—")}</td>
 								<td>${doc(c.upload_final_bill)}</td>
 							</tr>`
 								)

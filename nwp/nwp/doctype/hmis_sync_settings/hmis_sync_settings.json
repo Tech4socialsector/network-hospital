@@ -24,12 +24,15 @@
   "column_break_metabase",
   "sync_days",
   "sync_from_date",
+  "sync_start_date",
   "tab_queries",
   "patient_visit_database",
   "patient_visit_query",
+  "patient_details_query",
   "column_break_queries",
   "invoice_database",
   "invoice_query",
+  "return_query",
   "tab_contribution",
   "contribution_logic",
   "column_break_contribution",
@@ -111,7 +114,7 @@
   },
   {
    "fieldname": "last_run_status",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Last Run Status",
    "read_only": 1
   },
@@ -151,6 +154,12 @@
    "label": "Sync From Date"
   },
   {
+   "fieldname": "sync_start_date",
+   "fieldtype": "Date",
+   "label": "Sync Start Date",
+   "description": "Visits and bills dated before this are never brought in. From this date on, a record edited in the HMIS after it was synced is fetched again and updated here, however old it is. Leave blank to only pick up edits inside the Sync Days window."
+  },
+  {
    "fieldname": "tab_queries",
    "fieldtype": "Tab Break",
    "label": "Queries"
@@ -164,7 +173,14 @@
   {
    "fieldname": "patient_visit_query",
    "fieldtype": "Long Text",
-   "label": "Patient Visit Query"
+   "label": "Patient Visit Query",
+   "description": "Use {from_date} for the Sync Days window and {changed_since} for records edited in the HMIS since the last successful sync."
+  },
+  {
+   "fieldname": "patient_details_query",
+   "fieldtype": "Long Text",
+   "label": "Patient Details Query",
+   "description": "Runs on the Patient Visit Database. Looks up patients by patient ID — use {patient_ids} where the list of IDs goes, e.g. WHERE pi.identifier IN ({patient_ids}). Must return patient_id and registration_status; may also return age, gender, district, state."
   },
   {
    "fieldname": "column_break_queries",
@@ -179,7 +195,14 @@
   {
    "fieldname": "invoice_query",
    "fieldtype": "Long Text",
-   "label": "Invoice Query"
+   "label": "Invoice Query",
+   "description": "Use {from_date} for the Sync Days window and {changed_since} for records edited in the HMIS since the last successful sync."
+  },
+  {
+   "fieldname": "return_query",
+   "fieldtype": "Long Text",
+   "label": "Return Query",
+   "description": "Optional. Runs on the Invoice Database and fetches returns (credit notes). Must return return_name, patient_id, return_date, total_amount; may also return against_invoice, reason, discount_amount, discount_account_head, package_and_service, state. Use {from_date} and {changed_since} like the Invoice Query."
   },
   {
    "fieldname": "tab_contribution",
@@ -269,7 +292,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-19 00:00:00.000000",
+ "modified": "2026-12-06 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "HMIS Sync Settings",

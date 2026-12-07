@@ -23,6 +23,7 @@ PATIENT_DOCTYPE = "Patient Registration"
 
 GENDERS = ("Male", "Female", "Others")
 YES_NO = ("Yes", "No")
+INVOICE_NUMBER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/\-]{0,63}$")
 MODES_OF_IDENTIFICATION = ("Hospital-based", "Community-based")
 
 # Registration fields the hospital must send.
@@ -360,11 +361,16 @@ def _validate_claim(values, errors, patient_hospital):
 				values[field] = amount
 
 	if "invoice_number" in values:
+		# Digits (a hand-entered number), or a bill number like the HMIS
+		# sync's Odoo bills, e.g. "INV/2026/48873".
 		number = _to_int(values["invoice_number"])
-		if number is None:
-			errors.add("invoice_number", _("Must contain digits only"))
-		else:
+		raw = str(values["invoice_number"] if values["invoice_number"] is not None else "").strip()
+		if number is not None:
 			values["invoice_number"] = number
+		elif INVOICE_NUMBER_PATTERN.match(raw):
+			values["invoice_number"] = raw
+		else:
+			errors.add("invoice_number", _("Use digits, letters, / or - only (e.g. 12345 or INV/2026/48873)"))
 
 	errors.one_of(values, "does_it_require_apf_contribution", YES_NO)
 	errors.exists(values, "other_donor_name", "Other Donor Name")

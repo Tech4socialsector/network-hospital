@@ -8,7 +8,9 @@
  "field_order": [
   "visit_id",
   "patient_id",
+  "patient_name",
   "mapped_to_patient_registration",
+  "source",
   "column_break_1",
   "age",
   "gender",
@@ -42,7 +44,14 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Patient ID",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "patient_name",
+   "fieldtype": "Data",
+   "label": "Patient Name",
+   "in_list_view": 1
   },
   {
    "default": "0",
@@ -52,6 +61,16 @@
    "in_list_view": 1,
    "label": "Mapped To Patient Registration",
    "read_only": 1
+  },
+  {
+   "default": "Bahmni",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Bahmni\nBill Only",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Bill Only: the patient had an Odoo bill but no Bahmni visit (e.g. came only for medicine) — this OP visit was made from the bill, with visit and discharge date = bill date."
   },
   {
    "fieldname": "column_break_1",
@@ -106,7 +125,8 @@
    "fieldtype": "Date",
    "in_list_view": 1,
    "label": "Date Of Visit",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "date_of_discharge",
@@ -151,7 +171,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-17 00:00:00.000000",
+ "modified": "2026-12-06 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Bahmni Patient Visit Log",

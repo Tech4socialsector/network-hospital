@@ -184,15 +184,15 @@ def _clear_stale_flags(check_type, seen):
 
 
 def hospitals_not_sharing_documents():
-	"""Hospitals whose claims reach central with (almost) no prescription or
-	final bill files — an organization can choose not to share those files
-	(Org Sync Settings > excluded claim fields). For them "approved without
-	documents" would flag nearly every claim, so that check is skipped:
-	at least 10 approved claims and under 5% with any document."""
+	"""Hospitals whose claims reach central with (almost) no invoice bill
+	files — an organization can choose not to share those files (Org Sync
+	Settings > excluded claim fields). For them "approved without invoice
+	bill" would flag nearly every claim, so that check is skipped: at least
+	10 approved claims and under 5% with a bill file."""
 	rows = frappe.db.sql(
 		"""
 		SELECT organization_copy AS hospital, COUNT(*) AS approved,
-		       SUM(IFNULL(upload_prescription, '') != '' OR IFNULL(upload_final_bill, '') != '') AS with_docs
+		       SUM(IFNULL(upload_final_bill, '') != '') AS with_docs
 		FROM `tabPatient Claim Form`
 		WHERE approval_status = 'Approved' AND IFNULL(organization_copy, '') != ''
 		GROUP BY organization_copy
@@ -203,30 +203,26 @@ def hospitals_not_sharing_documents():
 
 
 def _detect_approved_missing_document():
-	"""Marked Approved but missing its Prescription or Final Bill upload —
-	one flag per claim, not grouped, since each is its own independent gap."""
+	"""Marked Approved but its invoice bill (Upload final bill) is missing —
+	one flag per claim, not grouped, since each is its own independent gap.
+	The prescription upload is not required, so it is not checked."""
 	rows = frappe.get_all(
 		"Patient Claim Form",
 		filters={"approval_status": "Approved"},
-		fields=["name", "organization", "organization_copy", "upload_prescription", "upload_final_bill"],
+		fields=["name", "organization", "organization_copy", "upload_final_bill"],
 	)
 	skip = set(hospitals_not_sharing_documents())
 	seen = set()
 	for r in rows:
 		if not r.organization_copy or r.organization_copy in skip:
 			continue
-		missing = []
-		if not r.upload_prescription:
-			missing.append("Prescription")
 		if not r.upload_final_bill:
-			missing.append("Final Bill")
-		if missing:
 			seen.add((r.organization_copy, r.name))
 			_upsert_flag(
 				"Approved Missing Document",
 				r.organization,
 				r.organization_copy,
-				"Approved but missing: " + ", ".join(missing),
+				"Approved but the invoice bill is not uploaded",
 				r.name,
 				match_key=r.name,
 			)

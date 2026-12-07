@@ -11,6 +11,7 @@
   "invoice_date",
   "bahmni_registration_status",
   "doctor_name",
+  "package_and_service",
   "mapped_to_patient_claim_form",
   "column_break_1",
   "invoice_total",
@@ -24,7 +25,13 @@
   "column_break_nwp",
   "nwp_contribution",
   "other_donor_contribution",
-  "other_donor_name"
+  "other_donor_name",
+  "section_returns",
+  "returned_amount",
+  "returned_discount",
+  "fully_returned",
+  "column_break_returns",
+  "return_reference"
  ],
  "fields": [
   {
@@ -43,7 +50,8 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Patient ID",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "description": "account_move.invoice_date — used to match this invoice to the right Bahmni visit (by date range).",
@@ -51,7 +59,8 @@
    "fieldtype": "Date",
    "in_list_view": 1,
    "label": "Invoice Date",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "description": "Looked up from the Bahmni Patient Visit Log row for this patient_id — not from Odoo itself.",
@@ -68,6 +77,12 @@
    "in_list_view": 1,
    "label": "Doctor Name",
    "read_only": 1
+  },
+  {
+   "fieldname": "package_and_service",
+   "fieldtype": "Text",
+   "label": "Package And Service",
+   "description": "The bill's items from Odoo — item × quantity and amount, one per line."
   },
   {
    "default": "0",
@@ -91,7 +106,7 @@
    "read_only": 1
   },
   {
-   "description": "account_move.amount_total — the gross bill amount, before the discount is applied.",
+   "description": "account_move.amount_total — the gross bill amount, before the discount is applied, less anything returned against this bill.",
    "fieldname": "total_bill",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -99,7 +114,7 @@
    "read_only": 1
   },
   {
-   "description": "account_move.discount — how much was deducted from the total bill to arrive at the invoice total.",
+   "description": "account_move.discount — how much was deducted from the total bill, less the discount reversed by returns against this bill.",
    "fieldname": "discount_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -171,11 +186,52 @@
    "label": "Other Donor Name",
    "options": "Other Donor Name",
    "read_only": 1
+  },
+  {
+   "fieldname": "section_returns",
+   "fieldtype": "Section Break",
+   "label": "Returns",
+   "collapsible": 1,
+   "depends_on": "eval:doc.returned_amount || doc.fully_returned"
+  },
+  {
+   "fieldname": "returned_amount",
+   "fieldtype": "Currency",
+   "label": "Returned Amount",
+   "read_only": 1,
+   "description": "Total of the Odoo returns (credit notes) made against this bill. Total Bill above is already net of it."
+  },
+  {
+   "fieldname": "returned_discount",
+   "fieldtype": "Currency",
+   "label": "Returned Discount",
+   "read_only": 1,
+   "description": "The discount reversed by those returns. Discount Amount above is already net of it."
+  },
+  {
+   "default": "0",
+   "fieldname": "fully_returned",
+   "fieldtype": "Check",
+   "label": "Fully Returned",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "The whole bill was returned in Odoo: no claim is made from it, and an existing claim is set to Rejected."
+  },
+  {
+   "fieldname": "column_break_returns",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "return_reference",
+   "fieldtype": "Small Text",
+   "label": "Return Reference",
+   "read_only": 1,
+   "description": "The return numbers and the reason typed in Odoo."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-18 00:00:00.000000",
+ "modified": "2026-12-06 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Odoo Invoice Log",

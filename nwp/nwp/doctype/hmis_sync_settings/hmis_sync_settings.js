@@ -36,6 +36,41 @@ frappe.ui.form.on("HMIS Sync Settings", {
 			__("Metabase — Sample Invoice Row")
 		);
 
+		frm.add_custom_button(__("Preview Patient Details"), () => {
+			if (frm.is_dirty()) {
+				frappe.msgprint(__("Please Save first, then preview."));
+				return;
+			}
+			frappe.prompt(
+				{ fieldtype: "Data", fieldname: "patient_id", label: __("Patient ID"), reqd: 1 },
+				(values) => {
+					frappe.call({
+						method: "nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.preview_bahmni_patient_details",
+						args: { settings_name: frm.doc.name, patient_id: values.patient_id },
+						freeze: true,
+						callback: (r) => {
+							if (!r.message) return;
+							const d = new frappe.ui.Dialog({
+								title: __("Metabase — Patient Details"),
+								fields: [
+									{
+										fieldtype: "Code",
+										fieldname: "preview",
+										options: "JSON",
+										read_only: 1,
+									},
+								],
+							});
+							d.set_value("preview", JSON.stringify(r.message, null, 2));
+							d.show();
+						},
+					});
+				},
+				__("Preview Patient Details"),
+				__("Preview")
+			);
+		});
+
 		frm.add_custom_button(__("Run Now"), () => {
 			if (frm.is_dirty()) {
 				frappe.msgprint(__("Please Save first, then run."));
