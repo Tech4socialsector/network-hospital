@@ -1,4 +1,6 @@
-exclude: 'node_modules|.git'
+# Only node_modules: a ".git" pattern here also hid .git/COMMIT_EDITMSG
+# from the commit-message check, which then failed on every commit.
+exclude: 'node_modules'
 default_stages: [pre-commit]
 default_install_hook_types: [pre-commit, commit-msg]
 fail_fast: false

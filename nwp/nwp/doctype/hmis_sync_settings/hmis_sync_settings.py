@@ -46,7 +46,7 @@ def _metabase_login(settings):
 	password = settings.get_password("metabase_password", raise_exception=False)
 
 	if not (url and email and password):
-		frappe.throw("Please fill Metabase URL, Email and Password, then Save.")
+		frappe.throw(_("Please fill Metabase URL, Email and Password, then Save."))
 
 	try:
 		# verify=False — this hospital's server may have an expired/
@@ -71,7 +71,7 @@ def _metabase_login(settings):
 		)
 
 	if r.status_code in (400, 401):
-		frappe.throw("Metabase rejected the login. Check the Email and Password.")
+		frappe.throw(_("Metabase rejected the login. Check the Email and Password."))
 	if not r.ok:
 		frappe.throw(f"Metabase login failed (HTTP {r.status_code}): {r.text[:300]}")
 
@@ -906,12 +906,59 @@ def _log_run(settings, source, status, fetched=0, created=0, updated=0, error=No
 			"error_message": error,
 		}
 	).insert(ignore_permissions=True)
+	# Keep what this step did even if a later step (or the job) stops.
+	frappe.db.commit()  # nosemgrep
 
 
-@frappe.whitelist()
+RUN_NOW_JOB_ID = "hmis-sync-run-now::{}"
+
+
+@frappe.whitelist(methods=["POST"])
 def run_now(settings_name: str | None = None):
+	"""Queues the sync instead of running it inside the web request: a
+	full sync (e.g. Sync From Date set months back) reads thousands of
+	bills and visits and takes longer than Frappe Cloud lets a request
+	run, so it was cut off with "Request Timed Out" and nothing was
+	saved. In the background it has an hour. The person who clicked gets
+	a popup with the summary when it finishes; HMIS Sync Log has it too."""
 	frappe.only_for("System Manager")
-	return scheduled_sync(manual=True, settings_name=settings_name)
+	job = frappe.enqueue(
+		_run_now_job,
+		queue="long",
+		timeout=3600,
+		job_id=RUN_NOW_JOB_ID.format(settings_name or "all"),
+		deduplicate=True,
+		settings_name=settings_name,
+		notify_user=frappe.session.user,
+	)
+	if not job:
+		return "A sync for this hospital is already running. You will get a message when it finishes."
+	return "Sync started in the background. You will get a message when it finishes (HMIS Sync Log has the details)."
+
+
+def _run_now_job(settings_name=None, notify_user=None):
+	try:
+		summary = scheduled_sync(manual=True, settings_name=settings_name)
+		title, indicator = "Sync Complete", "green"
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="HMIS Run Now failed")
+		summary = "The sync stopped with an error. See HMIS Sync Log and Error Log."
+		title, indicator = "Sync Failed", "red"
+	# Save the result before telling the user, so the reloaded form shows it.
+	frappe.db.commit()  # nosemgrep
+	if notify_user:
+		frappe.publish_realtime(
+			"hmis_sync_complete",
+			{
+				"settings_name": settings_name,
+				"title": title,
+				"indicator": indicator,
+				"message": summary or "",
+			},
+			user=notify_user,
+			after_commit=False,
+		)
 
 
 def _should_run_now(settings):
@@ -967,7 +1014,8 @@ def _run_sync_for(settings):
 		_notify_failure(settings, "Metabase login", error)
 		settings.db_set("last_run_at", now_datetime())
 		settings.db_set("last_run_status", "Metabase login FAILED — see HMIS Sync Log")
-		frappe.db.commit()
+		# Keep the failure status even if the caller rolls back.
+		frappe.db.commit()  # nosemgrep
 		return "Metabase login FAILED — see HMIS Sync Log"
 
 	# Order matters: bills first, so a Bahmni visit whose bill arrives in
@@ -1068,7 +1116,8 @@ def _run_sync_for(settings):
 	settings.db_set("is_first_run", 0)
 	settings.db_set("last_run_at", now_datetime())
 	settings.db_set("last_run_status", " | ".join(summary_lines))
-	frappe.db.commit()
+	# A sync can run for many minutes; save its result as soon as it ends.
+	frappe.db.commit()  # nosemgrep
 	return "<br>".join(summary_lines)
 
 

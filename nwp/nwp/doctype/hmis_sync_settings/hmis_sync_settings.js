@@ -2,6 +2,21 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("HMIS Sync Settings", {
+	onload(frm) {
+		// The background sync started by Run Now reports back here when it ends.
+		frappe.realtime.off("hmis_sync_complete");
+		frappe.realtime.on("hmis_sync_complete", (data) => {
+			frappe.msgprint({
+				title: __(data.title),
+				indicator: data.indicator,
+				message: data.message,
+			});
+			if (frm.doc && (!data.settings_name || data.settings_name === frm.doc.name)) {
+				frm.reload_doc();
+			}
+		});
+	},
+
 	refresh(frm) {
 		frm.add_custom_button(__("Test Connection"), () => {
 			if (frm.is_dirty()) {
@@ -76,19 +91,17 @@ frappe.ui.form.on("HMIS Sync Settings", {
 				frappe.msgprint(__("Please Save first, then run."));
 				return;
 			}
+			// Only queues the sync; it runs in the background (a full sync
+			// takes longer than a web request may), and the result arrives
+			// as a popup through "hmis_sync_complete" below.
 			frappe.call({
 				method: "nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.run_now",
 				args: { settings_name: frm.doc.name },
 				freeze: true,
-				freeze_message: __("Syncing via Metabase..."),
+				freeze_message: __("Starting sync..."),
 				callback: (r) => {
-					frm.reload_doc();
-					if (!r.message) return;
-					frappe.msgprint({
-						title: __("Sync Complete"),
-						message: r.message,
-						indicator: "green",
-					});
+					if (r.message)
+						frappe.show_alert({ message: r.message, indicator: "blue" }, 10);
 				},
 			});
 		});
