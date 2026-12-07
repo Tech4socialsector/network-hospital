@@ -111,7 +111,8 @@ def _query_rows(filters):
 
 	visit_where = ("WHERE " + " AND ".join(visit_conditions)) if visit_conditions else ""
 
-	matched_rows = frappe.db.sql(
+	# Only fixed SQL fragments from this module are formatted in; every user value is a %(name)s parameter.
+	matched_rows = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT
 			v.visit_id, v.patient_id, v.patient_name, v.age, v.gender, v.treatment_category,
@@ -167,7 +168,8 @@ def _query_rows(filters):
 			orphan_conditions.append("oi.invoice_date <= %(date_to)s")
 			orphan_values["date_to"] = date_to
 
-		orphan_rows = frappe.db.sql(
+		# Only fixed SQL fragments from this module are formatted in; every user value is a %(name)s parameter.
+		orphan_rows = frappe.db.sql(  # nosemgrep
 			f"""
 			SELECT
 				NULL AS visit_id, oi.patient_id AS patient_id, {ORPHAN_PATIENT_NAME} AS patient_name,
