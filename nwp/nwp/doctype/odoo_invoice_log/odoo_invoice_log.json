@@ -13,6 +13,7 @@
   "doctor_name",
   "package_and_service",
   "mapped_to_patient_claim_form",
+  "patient_claim_form",
   "column_break_1",
   "invoice_total",
   "total_bill",
@@ -92,6 +93,15 @@
    "in_list_view": 1,
    "label": "Mapped To Patient Claim Form",
    "read_only": 1
+  },
+  {
+   "description": "The claim this bill is part of. One claim per visit: every bill of the visit points to the same claim.",
+   "fieldname": "patient_claim_form",
+   "fieldtype": "Link",
+   "label": "Patient Claim Form",
+   "options": "Patient Claim Form",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break_1",
@@ -231,7 +241,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 22:00:00.000000",
+ "modified": "2026-12-07 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Odoo Invoice Log",

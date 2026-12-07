@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 
 # A visit's matched invoices are its own (patient_id + invoice falls inside
 # the visit's date range), except that on a same-day OPD/IPD collision the
@@ -32,6 +33,8 @@ STATUS_FILTERS = {
 	"review": lambda r: bool(r.needs_manual_review),
 	# medicine returns, and bills with something returned against them
 	"returns": lambda r: bool(r.get("is_return") or frappe.utils.flt(r.get("returned_amount"))),
+	# a visit or bill that has no claim, with the reason (see _add_claim_status)
+	"unclaimed": lambda r: r.get("claim_state") in ("not_claimed", "rejected"),
 }
 NO_STATUS = "__none__"  # Registration Status filter value for "Not set"
 
@@ -119,7 +122,7 @@ def _query_rows(filters):
 			oi.discount_amount, oi.discount_method, oi.discount_account_head, oi.doctor_name,
 			oi.patient_contribution, oi.hospital_additional_contribution,
 			oi.nwp_contribution, oi.other_donor_contribution, oi.other_donor_name,
-			oi.mapped_to_patient_claim_form,
+			oi.mapped_to_patient_claim_form, oi.patient_claim_form,
 			oi.returned_amount, IFNULL(oi.fully_returned, 0) AS fully_returned, oi.return_reference,
 			CASE
 				WHEN oi.invoice_name IS NULL THEN 1
@@ -177,7 +180,7 @@ def _query_rows(filters):
 				oi.discount_amount, oi.discount_method, oi.discount_account_head, oi.doctor_name,
 				oi.patient_contribution, oi.hospital_additional_contribution,
 				oi.nwp_contribution, oi.other_donor_contribution, oi.other_donor_name,
-				oi.mapped_to_patient_claim_form,
+				oi.mapped_to_patient_claim_form, oi.patient_claim_form,
 				oi.returned_amount, IFNULL(oi.fully_returned, 0) AS fully_returned, oi.return_reference,
 				-- a bill returned in full has nothing left to review
 				IF(IFNULL(oi.fully_returned, 0) = 1, 0, 1) AS needs_manual_review
@@ -198,6 +201,7 @@ def _query_rows(filters):
 	rows = list(matched_rows) + list(orphan_rows) + return_rows
 	for r in rows:
 		_add_claim_calculation(r)
+	_add_claim_status(rows)
 	rows.sort(
 		key=lambda r: str(r.get("date_of_visit") or r.get("invoice_date") or r.get("return_date") or ""),
 		reverse=True,
@@ -241,6 +245,195 @@ def _mark_still_admitted(orphan_rows):
 		r.admitted_since = visit.date_of_visit if visit else None
 		if visit:
 			r.needs_manual_review = 0
+
+
+def _add_claim_status(rows):
+	"""For every visit/bill row: the Patient Registration and Patient Claim
+	Form it became, or in plain words why it didn't (yet). Sets
+	registration_id / registration_reason, and claim_id / claim_approval /
+	claim_state ("claimed", "rejected", "not_claimed") / claim_reason.
+	Medicine return rows get none of these."""
+	rows = [r for r in rows if not r.get("is_return")]
+	patient_ids = list({r.patient_id for r in rows if r.get("patient_id")})
+	registrations = {}
+	if patient_ids:
+		for reg in frappe.get_all(
+			"Patient Registration",
+			filters={"patient_id": ["in", patient_ids]},
+			fields=["name", "patient_id"],
+			order_by="creation asc",
+		):
+			registrations.setdefault(reg.patient_id, reg.name)
+
+	# A bill's claim: the one it is linked to (one claim per visit), else —
+	# for a claim made one per bill before that — the claim whose Invoice
+	# number is that bill (a standing claim wins over a rejected one).
+	bills = list({r.invoice_name for r in rows if r.get("invoice_name")})
+	linked = {r.patient_claim_form for r in rows if r.get("patient_claim_form")}
+	by_bill = {}
+	claim_docs = {}
+	if bills or linked:
+		filters = [["invoice_number", "in", bills or [""]]]
+		or_filters = [["name", "in", list(linked) or [""]]]
+		for claim in frappe.get_all(
+			"Patient Claim Form",
+			or_filters=filters + or_filters,
+			fields=["name", "invoice_number", "approval_status"],
+			order_by="creation asc",
+		):
+			claim_docs[claim.name] = claim
+			kept = by_bill.get(claim.invoice_number)
+			if not kept or (kept.approval_status == REJECTED and claim.approval_status != REJECTED):
+				by_bill[claim.invoice_number] = claim
+
+	def claim_for(r):
+		if r.get("patient_claim_form") and r.patient_claim_form in claim_docs:
+			return claim_docs[r.patient_claim_form]
+		return by_bill.get(r.get("invoice_name")) if r.get("invoice_name") else None
+
+	# A visit whose claim is already approved: a bill of it not in that claim
+	# came later, and is left for a person (the sync never changes an
+	# approved claim).
+	approved_visit_claim = {}
+	for r in rows:
+		claim = claim_for(r)
+		if r.get("visit_id") and claim and claim.approval_status == "Approved":
+			approved_visit_claim[r.visit_id] = claim.name
+
+	for r in rows:
+		r.registration_id = registrations.get(r.get("patient_id"))
+		r.registration_reason = None if r.registration_id else _registration_reason(r)
+		claim = claim_for(r)
+		r.claim_id = claim.name if claim else None
+		r.claim_approval = claim.approval_status if claim else None
+		r.approved_visit_claim = approved_visit_claim.get(r.get("visit_id"))
+		r.claim_state, r.claim_reason = _claim_reason(r, claim)
+
+
+def _registration_reason(r):
+	if not r.get("patient_id"):
+		return _("No patient ID on the Odoo bill")
+	if r.get("visit_id"):
+		return _("Made at the next sync")
+	return _("No Bahmni visit synced for this patient")
+
+
+def _claim_reason(r, claim):
+	"""(claim_state, reason) for one row — the first reason that applies, in
+	the same order the sync's mapping checks them."""
+	if not r.get("invoice_name"):
+		return "not_claimed", _("No bill for this visit, and a claim needs a bill")
+	if claim and claim.approval_status != REJECTED:
+		return "claimed", None
+	if claim:
+		return "rejected", _("The claim for this bill was rejected")
+	if frappe.utils.cint(r.get("mapped_to_patient_claim_form")):
+		# claimed before claims recorded their bill number
+		return "claimed", _("Claimed (the claim has no bill number)")
+	if not r.get("discount_method") or r.get("discount_method") == "none":
+		return "not_claimed", _("No discount: the patient paid the full bill, so NWP has nothing to pay")
+	if frappe.utils.cint(r.get("fully_returned")):
+		return "not_claimed", _("The whole bill was returned in Odoo")
+	if not r.get("patient_id"):
+		return "not_claimed", _("No patient ID on the Odoo bill")
+	if r.get("admitted_visit_id"):
+		return "not_claimed", _("Patient still admitted ({0} since {1}): claimed after discharge").format(
+			r.get("admitted_type") or "", frappe.utils.formatdate(r.get("admitted_since"))
+		)
+	if not r.get("visit_id"):
+		return "not_claimed", _("No Bahmni visit on the bill date: needs review")
+	if r.get("treatment_category") in ADMISSION_TYPES and r.get("visit_status") == "Active":
+		return "not_claimed", _("Patient still admitted: one claim for the whole stay is made at discharge")
+	if r.get("approved_visit_claim"):
+		return "not_claimed", _(
+			"This visit's claim {0} is already approved; this bill came later and needs review"
+		).format(r.approved_visit_claim)
+	if not r.get("registration_id"):
+		return "not_claimed", _("Patient Registration not made yet: made at the next sync")
+	return "not_claimed", _("Made at the next sync")
+
+
+def _no_discount_rows(filters):
+	"""Bills with no discount (the patient paid in full). They are outside
+	the programme, so the page leaves them out of every card and tab except
+	"Not claimed", where they show with that reason. Skipped when a filter
+	only a discounted bill or a visit has (type, diagnosis, account head)
+	is on."""
+	if any(
+		(filters.get(f) or "").strip() for f in ("treatment_category", "diagnosis", "discount_account_head")
+	):
+		return []
+	conditions = [
+		"(oi.discount_method IS NULL OR oi.discount_method IN ('', 'none'))",
+		"IFNULL(oi.mapped_to_patient_claim_form, 0) = 0",
+	]
+	values = {}
+	patient_id = (filters.get("patient_id") or "").strip()
+	if patient_id:
+		conditions.append(f"(oi.patient_id LIKE %(patient_id)s OR {ORPHAN_PATIENT_NAME} LIKE %(patient_id)s)")
+		values["patient_id"] = f"%{patient_id}%"
+	registration_status = (filters.get("registration_status") or "").strip()
+	if registration_status:
+		conditions.append(_status_condition(registration_status, "oi.bahmni_registration_status", values))
+	if filters.get("date_from"):
+		conditions.append("oi.invoice_date >= %(date_from)s")
+		values["date_from"] = filters.get("date_from")
+	if filters.get("date_to"):
+		conditions.append("oi.invoice_date <= %(date_to)s")
+		values["date_to"] = filters.get("date_to")
+
+	# Only fixed text goes into the query; every value typed in a filter is
+	# passed separately as a parameter.
+	rows = frappe.db.sql(  # nosemgrep
+		f"""
+		SELECT
+			oi.patient_id, {ORPHAN_PATIENT_NAME} AS patient_name,
+			oi.bahmni_registration_status AS registration_status,
+			oi.invoice_name, oi.invoice_date, oi.invoice_total, oi.total_bill,
+			oi.discount_amount, oi.discount_method, oi.discount_account_head, oi.doctor_name,
+			oi.patient_contribution, oi.hospital_additional_contribution,
+			oi.nwp_contribution, oi.other_donor_contribution, oi.other_donor_name,
+			oi.mapped_to_patient_claim_form, oi.patient_claim_form,
+			oi.returned_amount, IFNULL(oi.fully_returned, 0) AS fully_returned, oi.return_reference,
+			0 AS needs_manual_review
+		FROM `tabOdoo Invoice Log` oi
+		WHERE {" AND ".join(conditions)}
+		""",
+		values,
+		as_dict=True,
+	)
+	# the visit the bill falls in, if there is one (same rule as for returns)
+	for r in rows:
+		r.return_date = r.invoice_date
+	_attach_returns_to_visits(rows)
+	for r in rows:
+		r.return_date = None
+		r.no_discount = 1
+		_add_claim_calculation(r)
+	_add_claim_status(rows)
+	return rows
+
+
+def _unclaimed_rows(filters, all_rows):
+	"""The "Not claimed" tab: every row without a claim, plus the
+	no-discount bills the other tabs leave out."""
+	rows = _filter_status(all_rows, "unclaimed") + _no_discount_rows(filters)
+	_sort_rows(rows)
+	return rows
+
+
+def _sort_rows(rows):
+	rows.sort(
+		key=lambda r: str(r.get("date_of_visit") or r.get("invoice_date") or r.get("return_date") or ""),
+		reverse=True,
+	)
+
+
+def _rows_for_tab(filters, all_rows):
+	status = (filters.get("status") or "").strip()
+	if status == "unclaimed":
+		return _unclaimed_rows(filters, all_rows)
+	return _filter_status(all_rows, status)
 
 
 # A return has no name or status of its own: the patient's latest visit has.
@@ -481,10 +674,16 @@ def get_details(filters: dict | str | None = None, start: int = 0, page_length: 
 	_check_access()
 	filters = _parse_filters(filters)
 	all_rows = _query_rows(filters)
-	rows = _filter_status(all_rows, filters.get("status"))
+	unclaimed = _unclaimed_rows(filters, all_rows)
+	status = (filters.get("status") or "").strip()
+	rows = unclaimed if status == "unclaimed" else _filter_status(all_rows, status)
 	start = max(0, frappe.utils.cint(start))
 	page_length = min(max(1, frappe.utils.cint(page_length) or 50), 500)
-	tab_counts = {"": len(all_rows), **{tab: len(_filter_status(all_rows, tab)) for tab in STATUS_FILTERS}}
+	tab_counts = {
+		"": len(all_rows),
+		**{tab: len(_filter_status(all_rows, tab)) for tab in STATUS_FILTERS},
+		"unclaimed": len(unclaimed),
+	}
 	return {
 		"rows": rows[start : start + page_length],
 		"total_rows": len(rows),
@@ -577,7 +776,12 @@ EXPORT_COLUMNS = [
 	("return_reference", "Return Reference"),
 	("return_name", "Medicine Return No."),
 	("return_date", "Return Date"),
+	("registration_id", "Patient Registration"),
+	("registration_reason", "Why No Patient Registration"),
 	("mapped_to_patient_claim_form", "Mapped To Claim Form"),
+	("claim_id", "Patient Claim Form"),
+	("claim_approval", "Claim Approval Status"),
+	("claim_reason", "Why No Claim"),
 	("needs_manual_review", "Needs Manual Review"),
 ]
 
@@ -591,7 +795,7 @@ def export_xlsx(filters: dict | str | None = None):
 
 	_check_access()
 	filters = _parse_filters(filters)
-	rows = _filter_status(_query_rows(filters), filters.get("status"))
+	rows = _rows_for_tab(filters, _query_rows(filters))
 
 	data = [[label for _fieldname, label in EXPORT_COLUMNS]]
 	for row in rows:
@@ -617,7 +821,11 @@ def export_xlsx(filters: dict | str | None = None):
 # ---------------------------------------------------------------------------
 
 REJECTED = "Rejected"
-TYPE_OF_SERVICE_MAP = {"OPD": "Out Patient Service", "IPD": "In Patient Service"}
+TYPE_OF_SERVICE_MAP = {
+	"OPD": "Out Patient Service",
+	"IPD": "In Patient Service",
+	"Day Care": "Day Care Service",
+}
 
 
 def _registration_gender(gender):
@@ -797,112 +1005,220 @@ def _claim_values_from_hmis(row):
 	return values
 
 
-def _map_invoices_to_claim_form(organization):
-	"""Only a clean visit+invoice match (the same MATCH_CONDITION the report
-	uses) gets a claim — a row still needing manual review is left alone
-	until the underlying data issue is resolved and a later sync produces a
-	real match."""
-	unmapped = frappe.db.sql(
-		f"""
-		SELECT {CLAIM_SOURCE_COLUMNS}
-		FROM `tabOdoo Invoice Log` oi
-		JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
-		WHERE IFNULL(oi.mapped_to_patient_claim_form, 0) = 0
-			-- the whole bill was returned in Odoo: nothing to claim
-			AND IFNULL(oi.fully_returned, 0) = 0
-		""",
-		as_dict=True,
-	)
-
-	for row in _one_row_per_bill(unmapped):
-		prid = frappe.db.get_value("Patient Registration", {"patient_id": row.patient_id})
-		if not prid:
-			# Registration for this patient hasn't landed yet (shouldn't
-			# normally happen, since visits are mapped first) — picked up
-			# automatically on the next sync once it has.
-			continue
-
-		doc = frappe.new_doc("Patient Claim Form")
-		doc.prid = prid
-		doc.patient_id = row.patient_id
-		doc.organization = organization
-		doc.name1 = frappe.db.get_value("Patient Registration", prid, "name1")
-		doc.update(_claim_values_from_hmis(row))
-		doc.insert(ignore_permissions=True)
-
-		frappe.db.set_value("Odoo Invoice Log", row.name, "mapped_to_patient_claim_form", 1)
-
-
-# A claim still open for a decision — the only kind a duplicate may be
-# rejected from. An Approved claim is never changed here.
+# A claim still open for a decision — the only kind the sync may change or
+# reject. An Approved claim is never changed here.
 OPEN_CLAIM_STATUSES = ("Pending for approval", "Sent back for revision")
 
+# Visits a patient stays in: claimed only once discharged, so every day's
+# bills are in the one claim.
+ADMISSION_TYPES = ("IPD", "Day Care")
 
-def _reject_duplicate_claims(errors):
-	"""Claims made before one bill could only make one claim: a bill inside
-	two visits (e.g. OPD and Day Care the same day) made a claim for each.
-	For every HMIS bill with more than one claim still standing, keep the
-	one made from the visit the bill now belongs to (or the one already
-	Approved) and set the others to Rejected with a note — never deleted.
-	Runs on every sync, so it does nothing once they are cleaned up."""
-	bills = frappe.db.sql_list(
-		"""
-		SELECT invoice_number FROM `tabPatient Claim Form`
-		WHERE IFNULL(invoice_number, '') NOT IN ('', '0') AND IFNULL(approval_status, '') <> %(rejected)s
-		GROUP BY invoice_number HAVING COUNT(*) > 1
+
+def _bills_by_visit(patient_ids):
+	"""{visit name: [bill rows]} for these patients — every discounted bill,
+	under the one visit it belongs to (the rule in _one_row_per_bill)."""
+	if not patient_ids:
+		return {}
+	# Only fixed text goes into the query; values are passed as parameters.
+	rows = frappe.db.sql(  # nosemgrep
+		f"""
+		SELECT {CLAIM_SOURCE_COLUMNS},
+			IFNULL(oi.mapped_to_patient_claim_form, 0) AS mapped, oi.patient_claim_form,
+			v.visit_id, v.visit_status
+		FROM `tabOdoo Invoice Log` oi
+		JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
+		WHERE oi.patient_id IN %(patients)s
 		""",
-		{"rejected": REJECTED},
+		{"patients": list(patient_ids)},
+		as_dict=True,
 	)
-	if not bills:
-		return 0
-	# Only bills from the HMIS sync; a hand-typed number used twice is
-	# left for people to sort out (the "Same bill used twice" check).
-	visit_for_bill = {
-		r.name: r
-		for r in _one_row_per_bill(
-			frappe.db.sql(
-				f"""
-				SELECT {CLAIM_SOURCE_COLUMNS}
-				FROM `tabOdoo Invoice Log` oi
-				JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
-				WHERE oi.name IN %(bills)s
-				""",
-				{"bills": bills},
-				as_dict=True,
-			)
-		)
-	}
-	rejected = 0
-	for bill, visit in visit_for_bill.items():
-		claims = frappe.get_all(
-			"Patient Claim Form",
-			filters={"invoice_number": bill, "approval_status": ["!=", REJECTED]},
-			fields=["name", "approval_status", "type_of_service", "date_of_visit", "creation"],
-			order_by="creation asc",
-		)
-		if sum(c.approval_status == "Approved" for c in claims) > 1:
-			continue  # two already approved: a person has to decide
-		service = TYPE_OF_SERVICE_MAP.get(visit.treatment_category)
+	visits = {}
+	for row in _one_row_per_bill(rows):
+		visits.setdefault(row.visit_name, []).append(row)
+	for bills in visits.values():
+		bills.sort(key=lambda b: (str(b.invoice_date or ""), b.name))
+	return visits
 
-		def preference(c):
-			from_this_visit = (
-				str(c.date_of_visit) == str(visit.date_of_visit) and c.type_of_service == service
-			)
-			return (c.approval_status != "Approved", not from_this_visit, c.creation)
 
-		keep = min(claims, key=preference)
-		for c in claims:
-			if c.name == keep.name or c.approval_status not in OPEN_CLAIM_STATUSES:
+def _visit_claim_values(bills):
+	"""One claim for the whole visit: its bills added together, the visit's
+	own details from the visit. Built from the per-bill values
+	(_claim_values_from_hmis) so both follow the same rules."""
+	flt = frappe.utils.flt
+	per_bill = [_claim_values_from_hmis(b) for b in bills]
+	if len(bills) == 1:
+		return per_bill[0]
+
+	def total(field):
+		return round(sum(flt(v.get(field)) for v in per_bill))
+
+	is_apf_visit = any(v["does_it_require_apf_contribution"] == "Yes" for v in per_bill)
+	donors = {}
+	for v in per_bill:
+		if v.get("other_donor_name") and flt(v.get("other_donor_contribution")):
+			donors[v["other_donor_name"]] = donors.get(v["other_donor_name"], 0) + flt(
+				v["other_donor_contribution"]
+			)
+	values = dict(per_bill[0])  # the visit's own fields (dates, type, diagnosis, ...)
+	values.update(
+		{
+			"invoice_number": ", ".join(b.name for b in bills),
+			"invoice_date": max(b.invoice_date for b in bills),
+			"total_actual_final_bill_in_rs": total("total_actual_final_bill_in_rs"),
+			"total_bill_at_apf_agreed_rates_mou": total("total_actual_final_bill_in_rs")
+			if is_apf_visit
+			else 0,
+			"patient_contribution_yes": total("patient_contribution_yes"),
+			"additional_hospital_contribution": total("additional_hospital_contribution"),
+			"does_it_require_apf_contribution": "Yes" if is_apf_visit else "No",
+			"apf_contribution": total("apf_contribution") if is_apf_visit else 0,
+			# the claim form keeps only one side: NWP or another donor
+			"other_donor_contribution": 0 if is_apf_visit else total("other_donor_contribution"),
+			"other_donor_name": None if is_apf_visit else (max(donors, key=donors.get) if donors else None),
+		}
+	)
+	doctor = next((v["treating_doctor_name"] for v in per_bill if v.get("treating_doctor_name")), None)
+	if doctor:
+		values["treating_doctor_name"] = doctor
+	packages = [f"{b.name}:\n{b.package_and_service}" for b in bills if (b.package_and_service or "").strip()]
+	if packages:
+		values["package_and_service"] = "\n\n".join(packages)
+	return values
+
+
+def _claims_for_bills(bills):
+	"""Every claim (any status) holding one of these bills: linked from the
+	bill, or — for a claim made before claims were per visit — whose
+	Invoice number is that one bill. Oldest first."""
+	names = {b.patient_claim_form for b in bills if b.patient_claim_form}
+	names.update(
+		frappe.get_all(
+			"Patient Claim Form", filters={"invoice_number": ["in", [b.name for b in bills]]}, pluck="name"
+		)
+	)
+	if not names:
+		return []
+	return frappe.get_all(
+		"Patient Claim Form",
+		filters={"name": ["in", list(names)]},
+		fields=["name", "approval_status", "creation"],
+		order_by="creation asc",
+	)
+
+
+def _sync_visit_claims(organization, patient_ids, errors):
+	"""One claim per visit, holding all of the visit's discounted bills.
+	For each visit of these patients:
+	  - an IPD / Day Care stay still running gets no claim yet (claimed at
+	    discharge, with every day's bills);
+	  - no claim yet: one is made;
+	  - claims made one per bill (before this rule): the oldest is kept and
+	    becomes the visit's claim; the others are set to Rejected with a note
+	    "merged into ..." — never deleted;
+	  - the visit's claim always shows the visit's current bills and amounts;
+	  - an Approved claim is never changed (new bills of that visit are left
+	    for a person to look at); a visit whose claims were all rejected by a
+	    person doesn't get a new one.
+	Each bill records the claim it is in (Patient Claim Form on the bill)."""
+	result = frappe._dict(created=0, updated=0, merged=0)
+	for bills in _bills_by_visit(patient_ids).values():
+		visit = bills[0]
+		if visit.treatment_category in ADMISSION_TYPES and visit.visit_status == "Active":
+			continue
+		live = [b for b in bills if not b.fully_returned]
+		claims = _claims_for_bills(bills)
+		standing = [c for c in claims if c.approval_status != REJECTED]
+		if any(c.approval_status == "Approved" for c in standing):
+			continue
+		if not standing:
+			if claims or not live:
 				continue
-			doc = frappe.get_doc("Patient Claim Form", c.name)
-			if _save_with_note(
-				doc,
-				{"approval_status": (c.approval_status, REJECTED)},
-				errors,
-				reason=f"Reason: duplicate — bill {bill} is already claimed in {keep.name}",
-			):
-				rejected += 1
-	return rejected
+			prid = frappe.db.get_value("Patient Registration", {"patient_id": visit.patient_id})
+			if not prid:
+				continue  # registration not made yet: picked up on the next sync
+			doc = frappe.new_doc("Patient Claim Form")
+			doc.prid = prid
+			doc.patient_id = visit.patient_id
+			doc.organization = organization
+			doc.name1 = frappe.db.get_value("Patient Registration", prid, "name1")
+			doc.update(_visit_claim_values(live))
+			doc.insert(ignore_permissions=True)
+			keep = doc.name
+			result.created += 1
+		else:
+			keep = standing[0].name
+			others = [c for c in standing[1:] if c.approval_status in OPEN_CLAIM_STATUSES]
+			for c in others:
+				doc = frappe.get_doc("Patient Claim Form", c.name)
+				if _save_with_note(
+					doc,
+					{"approval_status": (c.approval_status, REJECTED)},
+					errors,
+					reason=f"Reason: merged into {keep} — one claim per visit (visit {visit.visit_id})",
+				):
+					result.merged += 1
+			doc = frappe.get_doc("Patient Claim Form", keep)
+			if doc.approval_status not in OPEN_CLAIM_STATUSES:
+				pass
+			elif not live:
+				if _save_with_note(
+					doc,
+					{"approval_status": (doc.approval_status, REJECTED)},
+					errors,
+					reason="Reason: every bill of this visit was returned in Odoo",
+				):
+					result.updated += 1
+			else:
+				values = _visit_claim_values(live)
+				registration_name = frappe.db.get_value("Patient Registration", doc.prid, "name1")
+				if registration_name:
+					values["name1"] = registration_name
+				diff = _changed_fields(doc, values)
+				if diff and _save_with_note(
+					doc,
+					diff,
+					errors,
+					reason="One claim per visit: all bills of the visit" if others else None,
+				):
+					result.updated += 1
+		for b in bills:
+			if b.patient_claim_form != keep or not b.mapped:
+				frappe.db.set_value(
+					"Odoo Invoice Log",
+					b.name,
+					{"patient_claim_form": keep, "mapped_to_patient_claim_form": 1},
+					update_modified=False,
+				)
+	return result
+
+
+def _patients_to_resync(changes):
+	"""Patients whose visit claims need making or updating this run: a bill
+	not yet in a visit claim (new, or claimed one-per-bill before), or a
+	bill / visit edited in the HMIS."""
+	patients = set(
+		frappe.db.sql_list(
+			"""
+			SELECT DISTINCT patient_id FROM `tabOdoo Invoice Log`
+			WHERE IFNULL(patient_id, '') <> ''
+				AND discount_method IS NOT NULL AND discount_method <> 'none'
+				AND (IFNULL(mapped_to_patient_claim_form, 0) = 0 OR IFNULL(patient_claim_form, '') = '')
+			"""
+		)
+	)
+	if changes and changes.bills:
+		patients.update(
+			frappe.get_all(
+				"Odoo Invoice Log", filters={"name": ["in", list(changes.bills)]}, pluck="patient_id"
+			)
+		)
+	if changes and changes.visits:
+		patients.update(
+			frappe.get_all(
+				"Bahmni Patient Visit Log", filters={"name": ["in", list(changes.visits)]}, pluck="patient_id"
+			)
+		)
+	return {p for p in patients if p}
 
 
 def _changed_fields(doc, values):
@@ -951,56 +1267,6 @@ def _save_with_note(doc, diff, errors, reason=None):
 		frappe.db.rollback(save_point="hmis_edit")
 		errors.append(f"{doc.doctype} {doc.name}: {frappe.get_traceback()}")
 		return False
-
-
-def _apply_hmis_edits_to_claims(changes, errors):
-	"""A visit or bill edited in the HMIS during this run: every claim made
-	from it takes the new values — whatever its approval status. An approved
-	claim that was already sent to central is sent again with the change."""
-	if not changes or not (changes.bills or changes.visits):
-		return 0
-	rows = frappe.db.sql(
-		f"""
-		SELECT pcf.name AS pcf_name, pr.name1 AS registration_name, {CLAIM_SOURCE_COLUMNS}
-		FROM `tabPatient Claim Form` pcf
-		JOIN `tabOdoo Invoice Log` oi ON oi.name = pcf.invoice_number
-		JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
-		LEFT JOIN `tabPatient Registration` pr ON pr.name = pcf.prid
-		WHERE (oi.name IN %(bills)s OR v.name IN %(visits)s)
-			-- a claim rejected as a duplicate of another claim on the same bill
-			AND NOT (
-				pcf.approval_status = 'Rejected'
-				AND EXISTS (
-					SELECT 1 FROM `tabPatient Claim Form` other
-					WHERE other.invoice_number = pcf.invoice_number AND other.name <> pcf.name
-						AND IFNULL(other.approval_status, '') <> 'Rejected'
-				)
-			)
-		""",
-		{"bills": list(changes.bills) or [""], "visits": list(changes.visits) or [""]},
-		as_dict=True,
-	)
-	updated = 0
-	for row in _one_row_per_bill(rows, key="pcf_name"):
-		doc = frappe.get_doc("Patient Claim Form", row.pcf_name)
-		if row.fully_returned:
-			# The whole bill was returned in Odoo: the claim is kept, with
-			# its amounts as they were, but Rejected — never deleted.
-			if doc.approval_status != REJECTED and _save_with_note(
-				doc,
-				{"approval_status": (doc.approval_status, REJECTED)},
-				errors,
-				reason=f"Reason: the whole bill was returned in Odoo ({(row.return_reference or '').strip()})",
-			):
-				updated += 1
-			continue
-		values = _claim_values_from_hmis(row)
-		if row.registration_name:
-			values["name1"] = row.registration_name
-		diff = _changed_fields(doc, values)
-		if diff and _save_with_note(doc, diff, errors):
-			updated += 1
-	return updated
 
 
 def _apply_hmis_edits_to_registrations(changes, errors):
@@ -1074,40 +1340,6 @@ def _link_claims_to_bills():
 		)
 
 
-def _refresh_claims_from_replaced_bill_only_visits():
-	"""A claim made from a Bill Only visit (diagnosis "Pharmacy") whose bill
-	now matches a real Bahmni visit — the real visit arrived after the claim
-	was made — takes its visit details from the real visit instead. Only
-	while the claim is still Pending for approval; an approved claim is
-	never changed here."""
-	rows = frappe.db.sql(
-		f"""
-		SELECT pcf.name AS pcf_name, v.treatment_category, v.date_of_visit, v.date_of_discharge,
-			v.diagnosis, v.registration_status
-		FROM `tabPatient Claim Form` pcf
-		JOIN `tabOdoo Invoice Log` oi ON oi.name = pcf.invoice_number
-		JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
-		WHERE pcf.final_diagnosis = %(pharmacy)s
-			AND pcf.approval_status = 'Pending for approval'
-			AND IFNULL(v.source, 'Bahmni') <> 'Bill Only'
-		""",
-		{"pharmacy": "Pharmacy"},
-		as_dict=True,
-	)
-	for row in rows:
-		updates = {
-			"date_of_visit": row.date_of_visit,
-			"date_of_discharge": row.date_of_discharge,
-			"final_diagnosis": row.diagnosis,
-		}
-		if TYPE_OF_SERVICE_MAP.get(row.treatment_category):
-			updates["type_of_service"] = TYPE_OF_SERVICE_MAP[row.treatment_category]
-		if row.registration_status:
-			updates["why_this_patient_is_eligible_for_subsidy_for_this_service"] = row.registration_status
-		frappe.db.set_value("Patient Claim Form", row.pcf_name, updates)
-	return len(rows)
-
-
 def _backfill_patient_names():
 	"""Registrations made before the sync fetched names get the name from
 	their Bahmni visit — only where the name is still blank."""
@@ -1132,18 +1364,20 @@ def _backfill_claim_form_fields():
 	fetch yet when the claim was made. This catches those up on every sync.
 	It only ever fills a field that's still blank — never overwrites one
 	that already has a value, whether set by us earlier or typed in by
-	staff. Only claims linked to their Odoo bill are touched."""
-	rows = frappe.db.sql(
+	staff. Only claims linked to their Odoo bills are touched."""
+	# Only fixed text goes into the query; values are passed as parameters.
+	rows = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT pcf.name AS pcf_name, pcf.final_diagnosis, pcf.treating_doctor_name,
 			pcf.name1, pcf.why_this_patient_is_eligible_for_subsidy_for_this_service AS eligibility,
-			pcf.package_and_service,
+			pcf.package_and_service, pcf.type_of_service, v.treatment_category,
 			v.diagnosis AS visit_diagnosis, oi.doctor_name AS invoice_doctor_name,
 			pr.name1 AS registration_name,
 			IFNULL(NULLIF(v.registration_status, ''), oi.bahmni_registration_status) AS registration_status,
 			oi.package_and_service AS bill_package
 		FROM `tabPatient Claim Form` pcf
-		JOIN `tabOdoo Invoice Log` oi ON oi.name = pcf.invoice_number
+		-- the claim's bills (one claim per visit: linked from each bill)
+		JOIN `tabOdoo Invoice Log` oi ON oi.patient_claim_form = pcf.name
 		JOIN `tabBahmni Patient Visit Log` v ON {MATCH_CONDITION}
 		LEFT JOIN `tabPatient Registration` pr ON pr.name = pcf.prid
 		WHERE (
@@ -1153,12 +1387,17 @@ def _backfill_claim_form_fields():
 			OR (IFNULL(pcf.why_this_patient_is_eligible_for_subsidy_for_this_service, '') = ''
 				AND IFNULL(NULLIF(v.registration_status, ''), IFNULL(oi.bahmni_registration_status, '')) != '')
 			OR (IFNULL(pcf.package_and_service, '') = '' AND IFNULL(oi.package_and_service, '') != '')
+			OR (IFNULL(pcf.type_of_service, '') = '' AND v.treatment_category IN %(visit_types)s)
 		)
 		""",
+		{"visit_types": list(TYPE_OF_SERVICE_MAP)},
 		as_dict=True,
 	)
 
 	blank = lambda v: not (v or "").strip()  # noqa: E731
+	# A bill inside two visits (OPD + Day Care the same day): the claim's
+	# own visit (IPD, then Day Care, then OPD) is applied last, so it wins.
+	rows.sort(key=lambda r: -_VISIT_PRIORITY.get(r.treatment_category, 2))
 	for row in rows:
 		updates = {}
 		if blank(row.final_diagnosis) and not blank(row.visit_diagnosis):
@@ -1171,28 +1410,29 @@ def _backfill_claim_form_fields():
 			updates["why_this_patient_is_eligible_for_subsidy_for_this_service"] = row.registration_status
 		if blank(row.package_and_service) and not blank(row.bill_package):
 			updates["package_and_service"] = row.bill_package
+		if blank(row.type_of_service) and TYPE_OF_SERVICE_MAP.get(row.treatment_category):
+			updates["type_of_service"] = TYPE_OF_SERVICE_MAP[row.treatment_category]
 		if updates:
 			frappe.db.set_value("Patient Claim Form", row.pcf_name, updates)
 
 
 def map_synced_records(hospital_name, organization, changes=None):
-	"""After each sync: new visits/bills become registrations and claims,
-	then whatever was edited in the HMIS this run is carried into the
-	registrations and claims made from it, then any still-blank fields are
-	filled. Returns what was updated, and any record that couldn't be saved."""
+	"""After each sync: new visits become registrations; each visit's
+	discounted bills become one claim for the visit (made, merged or
+	updated — see _sync_visit_claims); patient details edited in Bahmni go
+	to their registration; then any still-blank claim fields are filled.
+	Returns what was updated, and any record that couldn't be saved."""
 	errors = []
 	_map_visits_to_registration(hospital_name, organization)
-	_map_invoices_to_claim_form(organization)
 	_link_claims_to_bills()
-	duplicates_rejected = _reject_duplicate_claims(errors)
-	_refresh_claims_from_replaced_bill_only_visits()
+	claims = _sync_visit_claims(organization, _patients_to_resync(changes), errors)
 	_backfill_patient_names()
 	registrations_updated = _apply_hmis_edits_to_registrations(changes, errors)
-	claims_updated = _apply_hmis_edits_to_claims(changes, errors)
 	_backfill_claim_form_fields()
 	return frappe._dict(
-		claims_updated=claims_updated,
+		claims_created=claims.created,
+		claims_updated=claims.updated,
 		registrations_updated=registrations_updated,
-		duplicates_rejected=duplicates_rejected,
+		claims_merged=claims.merged,
 		errors=errors,
 	)
