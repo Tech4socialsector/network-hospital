@@ -1,20 +1,22 @@
-// The background sync started by Run Now reports back here when it ends.
-frappe.realtime.off("hmis_sync_complete");
-frappe.realtime.on("hmis_sync_complete", (data) => {
-	frappe.msgprint({
-		title: __(data.title),
-		indicator: data.indicator,
-		message: data.message,
-	});
-	if (cur_frm && cur_frm.doctype === "HMIS Sync Settings") {
-		cur_frm.reload_doc();
-	}
-});
-
 // Copyright (c) 2026, TFSS and contributors
 // For license information, please see license.txt
 
 frappe.ui.form.on("HMIS Sync Settings", {
+	onload(frm) {
+		// The background sync started by Run Now reports back here when it ends.
+		frappe.realtime.off("hmis_sync_complete");
+		frappe.realtime.on("hmis_sync_complete", (data) => {
+			frappe.msgprint({
+				title: __(data.title),
+				indicator: data.indicator,
+				message: data.message,
+			});
+			if (frm.doc && (!data.settings_name || data.settings_name === frm.doc.name)) {
+				frm.reload_doc();
+			}
+		});
+	},
+
 	refresh(frm) {
 		frm.add_custom_button(__("Test Connection"), () => {
 			if (frm.is_dirty()) {
