@@ -1050,6 +1050,11 @@ def _run_sync_for(settings):
 		summary_lines.append(
 			f"Edits from HMIS: {result.claims_updated} claims and "
 			f"{result.registrations_updated} registrations updated"
+			+ (
+				f", {result.duplicates_rejected} duplicate claims rejected"
+				if result.duplicates_rejected
+				else ""
+			)
 			+ (f", {len(result.errors)} could not be saved — see HMIS Sync Log" if result.errors else "")
 		)
 		if result.errors:
