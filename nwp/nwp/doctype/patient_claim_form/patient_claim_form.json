@@ -276,9 +276,9 @@
   },
   {
    "fieldname": "invoice_number",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Invoice number",
-   "description": "For claims from the HMIS sync, the Odoo bill number (e.g. INV/2026/48873)."
+   "description": "For claims from the HMIS sync, the Odoo bill numbers of the visit, e.g. INV/2026/48706, INV/2026/48760 (one claim per visit)."
   },
   {
    "fieldname": "section_break_kosa",
@@ -391,7 +391,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 16:00:00.000000",
+ "modified": "2026-12-07 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Patient Claim Form",

@@ -1094,15 +1094,17 @@ def _run_sync_for(settings):
 		)
 		refresh_bill_split_for_status_changes(settings, changes)
 		result = map_synced_records(settings.hospital_name, organization, changes)
-		_log_run(settings, "Mapping", "Success", updated=result.claims_updated + result.registrations_updated)
+		_log_run(
+			settings,
+			"Mapping",
+			"Success",
+			created=result.claims_created,
+			updated=result.claims_updated + result.registrations_updated,
+		)
 		summary_lines.append(
-			f"Edits from HMIS: {result.claims_updated} claims and "
-			f"{result.registrations_updated} registrations updated"
-			+ (
-				f", {result.duplicates_rejected} duplicate claims rejected"
-				if result.duplicates_rejected
-				else ""
-			)
+			f"Claims (one per visit): {result.claims_created} created, {result.claims_updated} updated"
+			+ (f", {result.claims_merged} merged into their visit's claim" if result.claims_merged else "")
+			+ f" | Registrations: {result.registrations_updated} updated"
 			+ (f", {len(result.errors)} could not be saved — see HMIS Sync Log" if result.errors else "")
 		)
 		if result.errors:

@@ -23,6 +23,7 @@ const VID_STATUS_TABS = [
 	{ value: "", label: __("All rows"), tone: "neutral" },
 	{ value: "review", label: __("Needs review"), tone: "amber" },
 	{ value: "returns", label: __("Returns"), tone: "red" },
+	{ value: "unclaimed", label: __("Not claimed"), tone: "slate" },
 ];
 
 const VID_DATE_PRESETS = [
@@ -743,6 +744,8 @@ class VisitInvoiceDetails {
 					? __("Nothing needs review for these filters.")
 					: this.state.status === "returns"
 					? __("No returns for these filters.")
+					: this.state.status === "unclaimed"
+					? __("Every visit and bill for these filters has a claim.")
 					: __(
 							"No visits or bills match these filters. Try a wider period or clear a filter."
 					  );
@@ -945,17 +948,43 @@ class VisitInvoiceDetails {
 						: amount(0),
 			},
 			{
-				label: __("Mapped to claim"),
-				cls: "vid-c",
+				label: __("Patient Registration"),
+				cls: "vid-wrap-cell",
 				html: (r) =>
-					r.invoice_name
-						? pill(
-								cint(r.mapped_to_patient_claim_form) ? "yes" : "muted",
-								cint(r.mapped_to_patient_claim_form)
-									? __("Mapped")
-									: __("Not mapped")
-						  )
-						: "",
+					r.is_return
+						? ""
+						: r.registration_id
+						? link("Patient Registration", r.registration_id)
+						: two(
+								pill("muted", __("Not registered")),
+								`<span class="vid-reason">${vid_esc(
+									r.registration_reason || ""
+								)}</span>`
+						  ),
+			},
+			{
+				label: __("Claim"),
+				cls: "vid-wrap-cell vid-claim-cell",
+				html: (r) => {
+					if (r.is_return || !r.claim_state) return "";
+					if (r.claim_state === "claimed") {
+						return r.claim_id
+							? two(
+									link("Patient Claim Form", r.claim_id),
+									vid_esc(r.claim_approval || "")
+							  )
+							: two(pill("yes", __("Claimed")), vid_esc(r.claim_reason || ""));
+					}
+					const tone = r.claim_state === "rejected" ? "return" : "muted";
+					const label =
+						r.claim_state === "rejected" ? __("Rejected") : __("Not claimed");
+					return two(
+						r.claim_id
+							? `${link("Patient Claim Form", r.claim_id)} ${pill(tone, label)}`
+							: pill(tone, label),
+						`<span class="vid-reason">${vid_esc(r.claim_reason || "")}</span>`
+					);
+				},
 			},
 			{
 				label: __("Needs review"),
@@ -1120,6 +1149,8 @@ class VisitInvoiceDetails {
 .vid-heads-table td,.vid-heads-table th{padding:7px 6px;}
 .vid-table.vid-heads-table th.vid-r{min-width:0;max-width:80px;}
 .vid-table td.vid-wrap-cell{white-space:normal;}
+.vid-table td.vid-claim-cell{min-width:220px;}
+.vid-reason{display:block;white-space:normal;line-height:1.35;min-width:180px;}
 /* Account head names wrap onto a second line instead of being cut off. */
 .vid-head-name{display:block;min-width:150px;max-width:190px;line-height:1.35;}
 .vid-head-name-sm{min-width:120px;max-width:150px;}
@@ -1137,6 +1168,7 @@ class VisitInvoiceDetails {
 .vid-tab.active{background:var(--c-ink);color:#fff;font-weight:600;}
 .vid-tab-amber.active{background:#dc6803;}
 .vid-tab-red.active{background:#d92d20;}
+.vid-tab-slate.active{background:#475467;}
 .vid-tab.active .vid-tab-count{color:#fff !important;}
 .vid-tab-count{margin-left:6px;font-size:11.5px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums;}
 .vid-tab-amber .vid-tab-count{color:var(--text-on-orange,#b54708);}
