@@ -9,6 +9,7 @@ frappe.pages["central-sync-status"].on_page_load = function (wrapper) {
 };
 
 const METHOD = "nwp.nwp.page.central_sync_status.central_sync_status.";
+const PARTNER_METHOD = "nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.";
 
 // Short label used on this page -> the real doctype name.
 const LABEL_TO_DOCTYPE = {
@@ -182,6 +183,12 @@ function fmt_short(value) {
 	return value ? moment(String(value)).format("D MMM, HH:mm") : "—";
 }
 
+// "5:00:00" -> "05:00"
+function hh_mm(value) {
+	const [h, m] = String(value || "").split(":");
+	return h && m ? `${h.padStart(2, "0")}:${m}` : "—";
+}
+
 // "2026-11" -> "Nov '26"
 function month_label(key) {
 	const [y, m] = key.split("-").map(Number);
@@ -327,7 +334,7 @@ class CentralSyncStatus {
 
 	// When the next automatic sync is due, as a moment (null if off/unknown).
 	next_sync(last) {
-		if (!this.ctx.sync_enabled) return null;
+		if (!this.ctx.sync_enabled || this.ctx.fetch_mode) return null;
 		if (this.is_daily()) {
 			const [h, m] = this.ctx.sync_time.split(":").map(Number);
 			const next = moment().hours(h).minutes(m).seconds(0);
@@ -343,6 +350,8 @@ class CentralSyncStatus {
 		const c = this.ctx;
 		if (!c.sync_enabled)
 			return '<span class="css-text-warn">Automatic sync is off — records are not being sent</span>';
+		if (c.fetch_mode)
+			return "Automatic sync: <strong>on</strong> — the central site collects this site's data on its own schedule";
 		const when = this.is_daily()
 			? `daily at ${esc(c.sync_time)}`
 			: c.poll_interval_minutes
@@ -1232,6 +1241,12 @@ class CentralSyncStatus {
 		// Received by type first (small, all organizations together), then
 		// the per-organization table below it.
 		this.types = this.block("Received by type", "", this.$tab_sync);
+		this.connections = this.block(
+			"How data reaches central",
+			"",
+			this.$tab_sync,
+			"Push: the organization's site sends its data. Fetch: central collects it on its own schedule."
+		);
 		this.orgs = this.block("Partner organizations", "", this.$tab_sync);
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$tab_sync);
 
@@ -1262,6 +1277,12 @@ class CentralSyncStatus {
 		this.org_query = "";
 		this.show_tab("sync");
 		this.load_central();
+		// A fetch started with "Fetch now" reports back when it finishes.
+		frappe.realtime.on("org_sync_push_complete", (data) => {
+			frappe.msgprint({ title: data.title, message: esc(data.message) });
+			this.load_connections();
+			this.load_orgs();
+		});
 	}
 
 	show_tab(tab) {
@@ -1306,6 +1327,61 @@ class CentralSyncStatus {
 			});
 		this.load_orgs();
 		this.load_quality();
+		this.load_connections();
+	}
+
+	load_connections() {
+		frappe
+			.xcall(PARTNER_METHOD + "get_connections", {}, "GET")
+			.then((rows) => this.render_connections(rows || []))
+			.catch(() => this.show_error(this.connections.$body, () => this.load_connections()));
+	}
+
+	render_connections(rows) {
+		if (!rows.length) {
+			this.empty(this.connections.$body, "No partner organizations set up yet.");
+			return;
+		}
+		const when = (v) => (v ? esc(fmt_datetime(v)) : "—");
+		const schedule = (r) =>
+			r.sync_mode !== "Fetch"
+				? '<span class="css-muted">Set on their site</span>'
+				: r.fetch_frequency === "Daily At A Specific Time"
+				? `Daily at ${esc(hh_mm(r.fetch_time))}`
+				: `Every ${esc(r.fetch_interval_minutes)} minutes`;
+		const result = (r) => {
+			if (r.sync_mode !== "Fetch") return '<span class="css-muted">—</span>';
+			if (r.last_fetch_error)
+				return `<span class="css-text-danger">${esc(r.last_fetch_error)}</span>`;
+			return esc(r.last_fetch_status || "Not fetched yet");
+		};
+		const row = (r) => `
+			<tr>
+				<td><a href="/app/sync-partner-organization/${encodeURIComponent(r.name)}">${esc(r.name)}</a></td>
+				<td>${esc(r.sync_mode || "Push")}</td>
+				<td>${schedule(r)}</td>
+				<td>${r.sync_mode === "Fetch" ? when(r.last_fetch_at) : "—"}</td>
+				<td>${r.sync_mode === "Fetch" ? when(r.last_successful_fetch_at) : "—"}</td>
+				<td>${result(r)}</td>
+				<td class="css-r">${
+					r.sync_mode === "Fetch"
+						? `<button type="button" class="btn btn-default btn-xs css-fetch-now" data-partner="${esc(
+								r.name
+						  )}">${__("Fetch now")}</button>`
+						: ""
+				}</td>
+			</tr>`;
+		this.connections.$body.html(`
+			<table class="css-table">
+				<thead><tr><th>Organization</th><th>Way</th><th>Schedule</th><th>Last fetch</th><th>Last successful</th><th>Result</th><th></th></tr></thead>
+				<tbody>${rows.map(row).join("")}</tbody>
+			</table>`);
+		this.connections.$body.find(".css-fetch-now").on("click", (e) => {
+			const partner = $(e.currentTarget).data("partner");
+			frappe
+				.xcall(PARTNER_METHOD + "fetch_now", { partner })
+				.then((msg) => frappe.show_alert({ message: msg, indicator: "blue" }, 10));
+		});
 	}
 
 	load_orgs() {

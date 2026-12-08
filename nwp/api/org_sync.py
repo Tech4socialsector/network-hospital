@@ -22,6 +22,16 @@ def _source_org():
 	org = frappe.db.get_value("Sync Partner Organization", {"api_user": frappe.session.user})
 	if not org:
 		frappe.throw("This API user is not registered as a Sync Partner Organization.")
+	if frappe.db.get_value("Sync Partner Organization", org, "sync_mode") == "Fetch":
+		# Central collects this organization's data itself, so a push
+		# from their site is refused — the same records never arrive
+		# both ways.
+		frappe.throw(
+			frappe._(
+				"Central now collects this organization's data. On your site, set 'How Data "
+				"Reaches Central' in Org Sync Settings to 'Central Fetches From This Site'."
+			)
+		)
 	return org
 
 
@@ -325,8 +335,16 @@ def receive_record(doctype, source_name, data, files=None, source_prid=None):
 	# The main endpoint every organization's scheduled push calls — resolves links, finds/creates the record, attaches its files.
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
+	return save_record(_source_org(), doctype, source_name, data, files, source_prid)
 
-	source_org = _source_org()
+
+def save_record(source_org, doctype, source_name, data, files=None, source_prid=None):
+	"""Saves one record on central for source_org. Shared by both ways data
+	arrives: a partner pushing it (receive_record) and central fetching it
+	from the partner (sync_partner_organization.fetch_partner) — so both
+	save it exactly the same way."""
+	if doctype not in ALLOWED_DOCTYPES:
+		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
 	data = frappe.parse_json(data) if isinstance(data, str) else dict(data or {})
 	files = frappe.parse_json(files) if isinstance(files, str) else (files or {})
 
@@ -460,8 +478,14 @@ def delete_record(doctype: str, source_name: str, deleted_by: str | None = None)
 	own record is gone, which is the actual goal."""
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
+	return remove_record(_source_org(), doctype, source_name, deleted_by)
 
-	source_org = _source_org()
+
+def remove_record(source_org, doctype, source_name, deleted_by=None):
+	"""Removes central's copy of one record for source_org. Shared by the
+	push (delete_record) and the fetch, same as save_record."""
+	if doctype not in ALLOWED_DOCTYPES:
+		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
 	name = frappe.db.get_value(doctype, {"source_org": source_org, "source_name": source_name})
 	if name:
 		# Keep the money side of what is removed, read from central's own
@@ -506,7 +530,12 @@ def report_sync_status(summaries, details=None):
 	its own counts and the reasons behind anything pending/failed, so
 	central can show it without ever touching that site directly. A
 	snapshot, not live — only as fresh as the organization's last run."""
-	source_org = _source_org()
+	return save_status_report(_source_org(), summaries, details)
+
+
+def save_status_report(source_org, summaries, details=None):
+	"""Stores one partner's own counts and pending/failed reasons. Shared by
+	the push (report_sync_status) and the fetch, same as save_record."""
 	summaries = frappe.parse_json(summaries) if isinstance(summaries, str) else (summaries or [])
 	details = frappe.parse_json(details) if isinstance(details, str) else (details or [])
 

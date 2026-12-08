@@ -7,6 +7,7 @@
  "field_order": [
   "run_at",
   "status",
+  "organization",
   "column_break_log",
   "registrations_pushed",
   "claims_pushed",
@@ -30,6 +31,16 @@
    "in_list_view": 1,
    "label": "Status",
    "options": "Success\nPartial Failure\nFailed",
+   "read_only": 1
+  },
+  {
+   "description": "On the central site: the organization this fetch run collected from. Blank for a site's own push runs.",
+   "fieldname": "organization",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Organization",
+   "options": "Sync Partner Organization",
    "read_only": 1
   },
   {
@@ -89,7 +100,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 00:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Org Sync Log",

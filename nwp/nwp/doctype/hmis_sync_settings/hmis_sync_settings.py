@@ -404,11 +404,13 @@ def sync_bahmni_patient_visits(url, token, settings, changes=None):
 	later step reads this log and does that mapping, once the
 	fields/matching are confirmed.
 
-	Only visits that already have a matching invoice are synced —
-	pending-billing visits (patient registered, bill not generated yet)
-	are skipped for now and picked up automatically once billing is done
-	and a later run finds the invoice."""
+	Only visits that already have a matching invoice go into this log.
+	A visit with no bill (the patient came but took no bill, or billing
+	isn't done yet) is kept in Bahmni Unbilled Visit instead, so the
+	hospital's full visit count can be shown; it moves into this log by
+	itself once its bill is synced (promote_billed_visits)."""
 	fetched = created = updated = 0
+	promote_billed_visits()
 	db_id = _get_db_id(url, token, settings.patient_visit_database)
 	rows = _native_query(url, token, db_id, _bahmni_patient_visit_query(settings))
 	fetched = len(rows)
@@ -430,7 +432,10 @@ def sync_bahmni_patient_visits(url, token, settings, changes=None):
 		if not _visit_has_invoice(
 			row.get("patient_id"), row.get("date_of_visit"), row.get("date_of_discharge")
 		):
+			_upsert_log(UNBILLED_VISIT, visit_id, _sanitize_for_doctype(UNBILLED_VISIT, row))
 			continue
+		if frappe.db.exists(UNBILLED_VISIT, visit_id):
+			frappe.delete_doc(UNBILLED_VISIT, visit_id, ignore_permissions=True, force=True)
 
 		row = _sanitize_for_doctype("Bahmni Patient Visit Log", row)
 		result, changed = _upsert_log("Bahmni Patient Visit Log", visit_id, row)
@@ -439,6 +444,50 @@ def sync_bahmni_patient_visits(url, token, settings, changes=None):
 		_note_visit_change(changes, visit_id, row.get("patient_id"), changed)
 
 	return fetched, created, updated
+
+
+UNBILLED_VISIT = "Bahmni Unbilled Visit"
+UNBILLED_FIELDS = (
+	"visit_id",
+	"patient_id",
+	"patient_name",
+	"age",
+	"gender",
+	"treatment_category",
+	"district",
+	"state",
+	"date_of_visit",
+	"date_of_discharge",
+	"visit_status",
+	"registration_status",
+	"diagnosis",
+	"visit_details",
+)
+
+
+def promote_billed_visits():
+	"""An unbilled visit whose bill has since been synced becomes a normal
+	billed visit: it is added to Bahmni Patient Visit Log (from where it is
+	registered and claimed like any other) and taken out of the unbilled
+	log. Catches bills that arrive after the visit has left the sync window."""
+	# the same "bill inside the visit's dates" test as _visit_has_invoice
+	billed = frappe.db.sql(
+		"""
+		SELECT u.visit_id FROM `tabBahmni Unbilled Visit` u
+		WHERE EXISTS (
+			SELECT 1 FROM `tabOdoo Invoice Log` oi
+			WHERE oi.patient_id = u.patient_id
+				AND oi.invoice_date BETWEEN u.date_of_visit AND IFNULL(u.date_of_discharge, u.date_of_visit)
+		)
+		""",
+		pluck=True,
+	)
+	for visit_id in billed:
+		values = frappe.db.get_value(UNBILLED_VISIT, visit_id, list(UNBILLED_FIELDS), as_dict=True)
+		if not frappe.db.exists("Bahmni Patient Visit Log", visit_id):
+			_upsert_log("Bahmni Patient Visit Log", visit_id, dict(values))
+		frappe.delete_doc(UNBILLED_VISIT, visit_id, ignore_permissions=True, force=True)
+	return len(billed)
 
 
 BILL_ONLY_SOURCE = "Bill Only"
@@ -1102,8 +1151,8 @@ def _run_sync_for(settings):
 			updated=result.claims_updated + result.registrations_updated,
 		)
 		summary_lines.append(
-			f"Claims (one per visit): {result.claims_created} created, {result.claims_updated} updated"
-			+ (f", {result.claims_merged} merged into their visit's claim" if result.claims_merged else "")
+			f"Claims (one per bill): {result.claims_created} created, {result.claims_updated} updated"
+			+ (f", {result.claims_reopened} reopened" if result.claims_reopened else "")
 			+ f" | Registrations: {result.registrations_updated} updated"
 			+ (f", {len(result.errors)} could not be saved — see HMIS Sync Log" if result.errors else "")
 		)
