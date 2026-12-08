@@ -1,6 +1,5 @@
 import frappe
 from frappe import _
-from frappe.utils import getdate
 
 # A visit's matched invoices are its own (patient_id + invoice falls inside
 # the visit's date range), except that on a same-day OPD/IPD collision the
@@ -48,38 +47,9 @@ def _check_access():
 	frappe.has_permission("Odoo Return Log", "read", throw=True)
 
 
-def _sync_start_floor():
-	"""The hospital's "Sync Start Date" (HMIS Sync Settings): visits, bills
-	and returns dated before it are outside NWP, so the page never shows
-	them, even ones synced before the date was set. With several hospitals,
-	the earliest date that is set."""
-	dates = [
-		d for d in frappe.get_all("HMIS Sync Settings", pluck="sync_start_date", ignore_permissions=True) if d
-	]
-	return min(dates) if dates else None
-
-
-def _with_start_floor(filters):
-	"""Adds the Sync Start Date to the filters as "start_floor". The same
-	rule as the sync: a record is left out only when ALL its dates are
-	before it, so an IPD stay admitted in October and discharged in
-	November stays, with its bills."""
-	filters.start_floor = _sync_start_floor()
-	return filters
-
-
-def _visit_floor_sql(alias):
-	"""A visit counts unless it ended before the Sync Start Date (a visit
-	still going on always counts)."""
-	return (
-		f"({alias}.visit_status = 'Active' OR "
-		f"IFNULL({alias}.date_of_discharge, {alias}.date_of_visit) >= %(start_floor)s)"
-	)
-
-
 def _parse_filters(filters):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
-	return _with_start_floor(frappe._dict(filters))
+	return frappe._dict(filters)
 
 
 def _status_condition(registration_status, column, values):
@@ -120,11 +90,6 @@ def _query_rows(filters):
 	if date_from:
 		visit_conditions.append("v.date_of_visit >= %(date_from)s")
 		visit_values["date_from"] = date_from
-	if filters.get("start_floor"):
-		visit_conditions.append(_visit_floor_sql("v"))
-		# a bill dated before the start date is left off its visit too
-		visit_conditions.append("(oi.name IS NULL OR oi.invoice_date >= %(start_floor)s)")
-		visit_values["start_floor"] = filters.start_floor
 	if date_to:
 		visit_conditions.append("v.date_of_visit <= %(date_to)s")
 		visit_values["date_to"] = date_to
@@ -199,9 +164,6 @@ def _query_rows(filters):
 		if date_from:
 			orphan_conditions.append("oi.invoice_date >= %(date_from)s")
 			orphan_values["date_from"] = date_from
-		if filters.get("start_floor"):
-			orphan_conditions.append("oi.invoice_date >= %(start_floor)s")
-			orphan_values["start_floor"] = filters.start_floor
 		if date_to:
 			orphan_conditions.append("oi.invoice_date <= %(date_to)s")
 			orphan_values["date_to"] = date_to
@@ -403,9 +365,6 @@ def _no_discount_rows(filters):
 	if filters.get("date_from"):
 		conditions.append("oi.invoice_date >= %(date_from)s")
 		values["date_from"] = filters.get("date_from")
-	if filters.get("start_floor"):
-		conditions.append("oi.invoice_date >= %(start_floor)s")
-		values["start_floor"] = filters.start_floor
 	if filters.get("date_to"):
 		conditions.append("oi.invoice_date <= %(date_to)s")
 		values["date_to"] = filters.get("date_to")
@@ -516,9 +475,6 @@ def _visit_filter_conditions(filters, alias):
 	if filters.get("date_from"):
 		conditions.append(f"{alias}.date_of_visit >= %(date_from)s")
 		values["date_from"] = filters.date_from
-	if filters.get("start_floor"):
-		conditions.append(_visit_floor_sql(alias))
-		values["start_floor"] = filters.start_floor
 	if filters.get("date_to"):
 		conditions.append(f"{alias}.date_of_visit <= %(date_to)s")
 		values["date_to"] = filters.date_to
@@ -630,9 +586,6 @@ def _medicine_return_rows(filters):
 	if filters.get("date_from"):
 		conditions.append("r.return_date >= %(date_from)s")
 		values["date_from"] = filters.get("date_from")
-	if filters.get("start_floor"):
-		conditions.append("r.return_date >= %(start_floor)s")
-		values["start_floor"] = filters.start_floor
 	if filters.get("date_to"):
 		conditions.append("r.return_date <= %(date_to)s")
 		values["date_to"] = filters.get("date_to")
@@ -1030,13 +983,6 @@ def _check_where(filters, alias, date_field, patient_name_sql=None):
 	if filters.get("date_from"):
 		conditions.append(f"{alias}.{date_field} >= %(date_from)s")
 		values["date_from"] = filters.get("date_from")
-	if filters.get("start_floor") and date_field:
-		conditions.append(
-			_visit_floor_sql(alias)
-			if date_field == "date_of_visit"
-			else f"{alias}.{date_field} >= %(start_floor)s"
-		)
-		values["start_floor"] = filters.start_floor
 	if filters.get("date_to"):
 		conditions.append(f"{alias}.{date_field} <= %(date_to)s")
 		values["date_to"] = filters.get("date_to")
@@ -1190,7 +1136,7 @@ def get_patient(patient_id: str):
 
 	# The page's own rows, so a bill reads exactly as it does in the table;
 	# the patient filter there is a "contains" search, so keep exact matches.
-	filters = _with_start_floor(frappe._dict(patient_id=patient_id))
+	filters = frappe._dict(patient_id=patient_id)
 	rows = [r for r in _query_rows(filters) if r.get("patient_id") == patient_id]
 	# Bills the patient paid in full are outside NWP: only counted, not listed.
 	paid_in_full = len([r for r in _no_discount_rows(filters) if r.get("patient_id") == patient_id])
@@ -1202,7 +1148,6 @@ def get_patient(patient_id: str):
 		filters={"patient_id": patient_id},
 		fields=[
 			"visit_id",
-			"date_of_discharge",
 			"patient_name",
 			"age",
 			"gender",
@@ -1216,15 +1161,6 @@ def get_patient(patient_id: str):
 		],
 		order_by="date_of_visit desc",
 	)
-	if filters.start_floor:
-		# same rule as the page: leave out visits that ended before the
-		# Sync Start Date
-		visits = [
-			v
-			for v in visits
-			if v.visit_status == "Active"
-			or getdate(v.date_of_discharge or v.date_of_visit) >= getdate(filters.start_floor)
-		]
 	registration = frappe.get_all(
 		"Patient Registration",
 		filters={"patient_id": patient_id},
