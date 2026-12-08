@@ -331,7 +331,13 @@ def _upsert(doctype, source_org, source_name, data, natural_key_filters=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def receive_record(doctype, source_name, data, files=None, source_prid=None):
+def receive_record(
+	doctype: str,
+	source_name: str,
+	data: str | dict,
+	files: str | dict | None = None,
+	source_prid: str | None = None,
+) -> dict:
 	# The main endpoint every organization's scheduled push calls — resolves links, finds/creates the record, attaches its files.
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
@@ -522,7 +528,7 @@ def remove_record(source_org, doctype, source_name, deleted_by=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def report_sync_status(summaries, details=None):
+def report_sync_status(summaries: str | list, details: str | list | None = None) -> dict:
 	"""Central only ever sees what's actually ARRIVED — it has no way to
 	know how much an organization's own site holds in total, or why
 	anything still sitting there hasn't come across yet. This is the other
