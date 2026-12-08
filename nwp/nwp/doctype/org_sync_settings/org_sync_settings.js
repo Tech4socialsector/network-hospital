@@ -10,7 +10,16 @@ frappe.realtime.on("org_sync_push_complete", (data) => {
 });
 
 frappe.ui.form.on("Org Sync Settings", {
+	sync_mode(frm) {
+		frm.trigger("refresh");
+	},
+
 	refresh(frm) {
+		frm.clear_custom_buttons();
+		// When central collects this site's data, this site never sends on
+		// its own, so its Run Now / Retry buttons have nothing to do.
+		if (frm.doc.sync_mode === "Central Fetches From This Site") return;
+
 		frm.add_custom_button(__("Run Now"), () => {
 			frappe.call({
 				method: "nwp.nwp.doctype.org_sync_settings.org_sync_settings.run_now",

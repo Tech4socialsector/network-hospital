@@ -7,6 +7,7 @@
  "field_order": [
   "is_central_site",
   "enable_sync",
+  "sync_mode",
   "sync_frequency",
   "poll_interval_minutes",
   "sync_time",
@@ -25,7 +26,8 @@
   "tab_central",
   "central_url",
   "api_key",
-  "api_secret"
+  "api_secret",
+  "central_fetch_user"
  ],
  "fields": [
   {
@@ -42,22 +44,32 @@
    "label": "Enable Sync To Central"
   },
   {
+   "default": "Push To Central",
+   "depends_on": "eval:!doc.is_central_site",
+   "description": "Push To Central: this site sends its data to central on its own schedule. Central Fetches From This Site: the central site collects the data on its schedule, and this site sends nothing by itself. Only switch to fetch once central has this organization set to Fetch.",
+   "fieldname": "sync_mode",
+   "fieldtype": "Select",
+   "label": "How Data Reaches Central",
+   "options": "Push To Central\nCentral Fetches From This Site"
+  },
+  {
    "default": "Daily At A Specific Time",
    "fieldname": "sync_frequency",
    "fieldtype": "Select",
    "label": "Sync Frequency",
-   "options": "Every N Minutes\nDaily At A Specific Time"
+   "options": "Every N Minutes\nDaily At A Specific Time",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
   },
   {
    "default": "60",
-   "depends_on": "eval:doc.sync_frequency==\"Every N Minutes\"",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.sync_frequency==\"Every N Minutes\"",
    "fieldname": "poll_interval_minutes",
    "fieldtype": "Int",
    "label": "Poll Interval (minutes)"
   },
   {
    "default": "05:00:00",
-   "depends_on": "eval:doc.sync_frequency==\"Daily At A Specific Time\"",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.sync_frequency==\"Daily At A Specific Time\"",
    "fieldname": "sync_time",
    "fieldtype": "Time",
    "label": "Sync Time"
@@ -91,11 +103,12 @@
    "fieldname": "alert_email",
    "fieldtype": "Data",
    "label": "Alert Email On Repeated Failure",
-   "options": "Email"
+   "options": "Email",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
   },
   {
    "default": "3",
-   "depends_on": "eval:doc.alert_email",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.alert_email",
    "fieldname": "failure_alert_threshold",
    "fieldtype": "Int",
    "label": "Failure Alert Threshold (Consecutive Runs)"
@@ -142,23 +155,35 @@
   {
    "fieldname": "central_url",
    "fieldtype": "Data",
-   "label": "Central Site URL"
+   "label": "Central Site URL",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
   },
   {
    "fieldname": "api_key",
    "fieldtype": "Data",
-   "label": "API Key"
+   "label": "API Key",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
   },
   {
    "fieldname": "api_secret",
    "fieldtype": "Password",
-   "label": "API Secret"
+   "label": "API Secret",
+   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Central Fetches From This Site\"",
+   "mandatory_depends_on": "eval:doc.enable_sync && doc.sync_mode==\"Central Fetches From This Site\"",
+   "description": "The user on THIS site whose API Key and Secret the central site uses to collect data. Only this user can collect, and only the fields you share above. Give it no roles: it needs none.",
+   "fieldname": "central_fetch_user",
+   "fieldtype": "Link",
+   "label": "User Central Collects With",
+   "options": "User"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-23 00:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Org Sync Settings",

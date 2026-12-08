@@ -6,22 +6,154 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "api_user"
+  "sync_mode",
+  "api_user",
+  "section_fetch",
+  "partner_url",
+  "api_key",
+  "api_secret",
+  "column_break_fetch",
+  "fetch_frequency",
+  "fetch_interval_minutes",
+  "fetch_time",
+  "section_status",
+  "last_fetch_at",
+  "last_fetch_status",
+  "column_break_status",
+  "last_successful_fetch_at",
+  "last_fetch_error",
+  "failed_fetch_runs",
+  "last_scheduled_fetch_at"
  ],
  "fields": [
   {
-   "description": "The API user (on this central site) whose API Key + Secret that organization's push job authenticates with. Organization identity for every incoming record comes from this link — never from a field in the pushed data itself.",
+   "default": "Push",
+   "fieldname": "sync_mode",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "How Data Reaches Central",
+   "options": "Push\nFetch",
+   "description": "Push: the organization's site sends its data here. Fetch: this central site collects it from the organization's site on the schedule below. Switch the organization's own Org Sync Settings to 'Central Fetches From This Site' at the same time."
+  },
+  {
+   "description": "Push only: the API user (on this central site) whose API Key + Secret that organization's push job authenticates with. Organization identity for every incoming record comes from this link — never from a field in the pushed data itself.",
    "fieldname": "api_user",
    "fieldtype": "Link",
    "label": "API User",
    "options": "User",
-   "reqd": 1,
-   "unique": 1
+   "unique": 1,
+   "mandatory_depends_on": "eval:doc.sync_mode!=\"Fetch\"",
+   "depends_on": "eval:doc.sync_mode!=\"Fetch\""
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "section_fetch",
+   "fieldtype": "Section Break",
+   "label": "Organization's Site"
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "partner_url",
+   "fieldtype": "Data",
+   "label": "Organization Site URL",
+   "description": "For example https://their-hospital.m.frappe.cloud"
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "api_key",
+   "fieldtype": "Data",
+   "label": "API Key",
+   "description": "Of the user the organization set as 'User Central Collects With' on their site."
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "api_secret",
+   "fieldtype": "Password",
+   "label": "API Secret"
+  },
+  {
+   "fieldname": "column_break_fetch",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Daily At A Specific Time",
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "fetch_frequency",
+   "fieldtype": "Select",
+   "label": "Fetch Frequency",
+   "options": "Every N Minutes\nDaily At A Specific Time"
+  },
+  {
+   "default": "60",
+   "depends_on": "eval:doc.sync_mode==\"Fetch\" && doc.fetch_frequency==\"Every N Minutes\"",
+   "fieldname": "fetch_interval_minutes",
+   "fieldtype": "Int",
+   "label": "Fetch Every (minutes)"
+  },
+  {
+   "default": "05:00:00",
+   "depends_on": "eval:doc.sync_mode==\"Fetch\" && doc.fetch_frequency==\"Daily At A Specific Time\"",
+   "fieldname": "fetch_time",
+   "fieldtype": "Time",
+   "label": "Fetch Time"
+  },
+  {
+   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Last Fetch"
+  },
+  {
+   "fieldname": "last_fetch_at",
+   "fieldtype": "Datetime",
+   "label": "Last Fetch At",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_fetch_status",
+   "fieldtype": "Small Text",
+   "label": "Last Fetch Result",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_successful_fetch_at",
+   "fieldtype": "Datetime",
+   "label": "Last Successful Fetch At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_fetch_error",
+   "fieldtype": "Small Text",
+   "label": "Last Fetch Error",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_fetch_runs",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Failed Fetch Runs In A Row",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_scheduled_fetch_at",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Last Scheduled Fetch At",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-23 00:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Sync Partner Organization",

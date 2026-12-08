@@ -117,6 +117,9 @@ def get_page_context():
 		"sync_time": str(values.get("sync_time") or "")[:5],
 		"has_central_url": bool((values.get("central_url") or "").strip()),
 		"poll_interval_minutes": cint(values.get("poll_interval_minutes")),
+		# Central collects this site's data on central's own schedule, so
+		# this site's push schedule above doesn't apply.
+		"fetch_mode": values.get("sync_mode") == "Central Fetches From This Site",
 	}
 
 

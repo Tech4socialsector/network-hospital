@@ -125,6 +125,16 @@ DAILY_FREQUENCY = "Daily At A Specific Time"
 # A cron schedule only repeats evenly within an hour or a day, so "every N
 # minutes" is limited to the values that divide one of those exactly.
 ALLOWED_INTERVAL_MINUTES = (15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440)
+# Org Sync Settings.sync_mode value for an organization whose data the
+# central site collects itself (nwp.api.central_fetch). Such a site never
+# pushes on its own, so the same records can't travel both ways at once.
+FETCH_MODE = "Central Fetches From This Site"
+
+
+def is_fetch_mode(settings=None):
+	if settings is None:
+		return frappe.db.get_single_value("Org Sync Settings", "sync_mode") == FETCH_MODE
+	return settings.get("sync_mode") == FETCH_MODE
 
 
 class OrgSyncSettings(Document):
@@ -227,7 +237,9 @@ def sync_scheduled_job():
 	settings = frappe.get_single("Org Sync Settings")
 	job_name = frappe.db.get_value("Scheduled Job Type", {"method": SCHEDULED_JOB_METHOD})
 
-	if not settings.enable_sync:
+	if not settings.enable_sync or is_fetch_mode(settings):
+		# Central collects from a fetch-mode site on central's own schedule,
+		# so this site's push schedule is removed.
 		if job_name:
 			frappe.delete_doc("Scheduled Job Type", job_name, ignore_permissions=True)
 		return
@@ -261,7 +273,7 @@ def run_scheduled_push():
 	"""What the scheduled job calls. Hands the push to the long queue (up to
 	an hour): the scheduler itself runs jobs on the default queue, whose
 	5-minute limit a large backlog can exceed."""
-	if not frappe.db.get_single_value("Org Sync Settings", "enable_sync"):
+	if not frappe.db.get_single_value("Org Sync Settings", "enable_sync") or is_fetch_mode():
 		return
 	frappe.enqueue(
 		scheduled_push, queue="long", timeout=3600, job_id=PUSH_JOB_ID, deduplicate=True, scheduled=True
@@ -450,12 +462,24 @@ def _extract_error_message(response):
 	return body.get("exception") or body.get("message") or str(response.status_code)
 
 
-def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
-	doc = frappe.get_doc(doctype, name)
-	if file_fields:
-		# Must happen before any network call — a bad file blocks the
-		# WHOLE push, not just its own field (see _validate_files).
-		_validate_files(doc, file_fields)
+def shared_fields(settings):
+	"""The fields this organization shares with central, after its own
+	"Fields Not Shared With Central" choices — the same lists whether this
+	site pushes or central collects (nwp.api.central_fetch)."""
+	excluded_registration = excluded_registration_field_names(settings)
+	excluded_claim = excluded_claim_field_names(settings)
+	return {
+		"Patient Registration": ([f for f in REGISTRATION_FIELDS if f not in excluded_registration], []),
+		"Patient Claim Form": (
+			[f for f in CLAIM_FIELDS if f not in excluded_claim],
+			[f for f in CLAIM_FILE_FIELDS if f not in excluded_claim],
+		),
+		"Network Hospital Budget": (BUDGET_FIELDS, []),
+		"Budget Disbursement": (DISBURSEMENT_FIELDS, []),
+	}
+
+
+def build_payload(doc, fields):
 	payload = {}
 	for f in fields:
 		value = doc.get(f)
@@ -466,6 +490,16 @@ def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
 				{k: v for k, v in row.as_dict().items() if k not in CHILD_ROW_META_FIELDS} for row in value
 			]
 		payload[f] = value
+	return payload
+
+
+def _push(settings, doctype, name, fields, file_fields=None, source_prid=None):
+	doc = frappe.get_doc(doctype, name)
+	if file_fields:
+		# Must happen before any network call — a bad file blocks the
+		# WHOLE push, not just its own field (see _validate_files).
+		_validate_files(doc, file_fields)
+	payload = build_payload(doc, fields)
 
 	body = {"doctype": doctype, "source_name": name, "data": payload}
 	if source_prid:
@@ -817,6 +851,8 @@ def run_now():
 	background removes that limit entirely; check Central Sync Status or
 	Org Sync Log shortly afterward for the result."""
 	frappe.only_for("System Manager")
+	if is_fetch_mode():
+		return "This site is set so central collects its data — use Fetch Now on the central site instead."
 	job = frappe.enqueue(
 		scheduled_push,
 		queue="long",
@@ -841,13 +877,17 @@ def retry_failed_slowly():
 	infrastructure doesn't like" — the two look identical in a bulk
 	run's results, but call for completely different fixes."""
 	frappe.only_for("System Manager")
+	if is_fetch_mode():
+		return (
+			"This site is set so central collects its data — central retries failed records on every fetch."
+		)
 	frappe.enqueue(_retry_failed_slowly, queue="long", timeout=3600, notify_user=frappe.session.user)
 	return "Retrying currently-failing records slowly, one at a time — watch the progress bar for the result."
 
 
 def _retry_failed_slowly(notify_user=None):
 	settings = frappe.get_single("Org Sync Settings")
-	if not settings.enable_sync:
+	if not settings.enable_sync or is_fetch_mode(settings):
 		return
 	excluded_registration = excluded_registration_field_names(settings)
 	excluded_claim = excluded_claim_field_names(settings)
@@ -968,7 +1008,7 @@ def _maybe_send_failure_alert(settings, status):
 
 def scheduled_push(manual=False, notify_user=None, scheduled=False):
 	settings = frappe.get_single("Org Sync Settings")
-	if not settings.enable_sync:
+	if not settings.enable_sync or is_fetch_mode(settings):
 		return None
 	if not manual and not scheduled:
 		# Only Run Now (manual) and run_scheduled_push (scheduled) start a

@@ -167,6 +167,12 @@ scheduler_events = {
 		"*/15 * * * *": [
 			"nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.scheduled_sync",
 		],
+		# Central collecting data from organizations set to "Fetch" (Sync
+		# Partner Organization). Starts each one's run when its own time
+		# comes; nothing to do on a site with no such organization.
+		"*/5 * * * *": [
+			"nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.scheduled_fetch",
+		],
 		# Claim quality/fraud checks only make sense once every organization's
 		# claims have landed in one place — central-only, a no-op anywhere
 		# else (see _is_central_site in claim_quality_flag.py).
