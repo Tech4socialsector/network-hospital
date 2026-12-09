@@ -851,57 +851,6 @@ def get_details(filters: dict | str | None = None, start: int = 0, page_length: 
 		"summary": _summary(all_rows),
 		"unclaimed_reasons": _reason_counts(unclaimed),
 		"tab_counts": tab_counts,
-		"match": _match(all_rows),
-	}
-
-
-# Each amount as the bill has it and as its claim has it.
-MATCH_AMOUNTS = (
-	("Bill amount", "total_bill", "total_actual_final_bill_in_rs"),
-	("Paid by the patient", "patient_contribution", "patient_contribution_yes"),
-	("NWP", "nwp_contribution", "apf_contribution"),
-	("Other donors", "other_donor_contribution", "other_donor_contribution"),
-	("Hospital's own funds", "hospital_additional_contribution", "additional_hospital_contribution"),
-)
-
-
-def _match(rows):
-	"""Do the claims say what the bills say? For every claimed bill in these
-	rows: each amount added up from the bills and from their claims, and how
-	many claims differ from their bill by more than a rupee (a claim keeps
-	whole rupees, so paise alone are not a difference)."""
-	flt = frappe.utils.flt
-	bills = {}
-	for r in rows:
-		if r.get("invoice_name") and not r.get("is_return"):
-			bills.setdefault(r.invoice_name, r)
-	claimed = [r for r in bills.values() if r.get("claim_state") == "claimed" and r.get("claim_id")]
-	claims = {
-		c.name: c
-		for c in frappe.get_all(
-			"Patient Claim Form",
-			filters={"name": ["in", list({r.claim_id for r in claimed}) or [""]]},
-			fields=["name", "invoice_number", *{f for _l, _b, f in MATCH_AMOUNTS}],
-		)
-	}
-	pairs = [(r, claims[r.claim_id]) for r in claimed if r.claim_id in claims]
-	amounts = []
-	for label, bill_field, claim_field in MATCH_AMOUNTS:
-		on_bills = flt(sum(flt(r.get(bill_field)) for r, _c in pairs), 2)
-		in_claims = flt(sum(flt(c.get(claim_field)) for c in {c.name: c for _r, c in pairs}.values()), 2)
-		differ = sum(
-			1
-			for r, c in pairs
-			if c.invoice_number == r.invoice_name
-			and abs(flt(r.get(bill_field)) - flt(c.get(claim_field))) >= 1
-		)
-		amounts.append({"label": _(label), "bills": on_bills, "claims": in_claims, "claims_differ": differ})
-	discounted = [r for r in bills.values() if r.get("discount_method") and r.discount_method != "none"]
-	return {
-		"claimed_bills": len(pairs),
-		"claims": len({c.name for _r, c in pairs}),
-		"discounted_bills": len(discounted),
-		"amounts": amounts,
 	}
 
 

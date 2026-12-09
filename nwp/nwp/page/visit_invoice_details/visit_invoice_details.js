@@ -146,10 +146,10 @@ const VID_DATE_PRESETS = [
 // apart: amber = needs review, red = returns.
 const VID_PATIENT_COLOUR = "var(--gray-400, #98a2b3)";
 const VID_PATIENT_PAID_COLOUR = "#98a2b3"; // grey: what patients paid
-const VID_NWP_COLOUR = "#1e3a5f"; // navy: one colour family for all payers
-const VID_HOSPITAL_COLOUR = "#6b85a8";
-const VID_HOSPITAL_DEFAULT_COLOUR = "#3e5c82";
-const VID_DONOR_COLOURS = ["#94a9c4", "#b4c3d6", "#cfd8e3"];
+const VID_NWP_COLOUR = "#293d3d"; // slate green (hospital system colour): one colour family for all payers
+const VID_HOSPITAL_COLOUR = "#7a9e9e";
+const VID_HOSPITAL_DEFAULT_COLOUR = "#4a6b6b";
+const VID_DONOR_COLOURS = ["#a3c2c2", "#c4d8d8", "#dde9e9"];
 
 // Rows per page, and the table columns each person has hidden: both kept in
 // this browser only.
@@ -268,25 +268,23 @@ class VisitInvoiceDetails {
 					<div class="vid-chips"></div>
 				</section>
 
-				<div class="vid-summary-grid">
-					<section class="vid-card vid-match-card" aria-label="${__("Does it match?")}">
-					<div class="vid-skeleton vid-skeleton-block"></div>
-				</section>
+				<div class="vid-top-grid">
 					<section class="vid-card vid-money"><div class="vid-skeleton vid-skeleton-block"></div></section>
+					<section class="vid-card vid-heads-card"><div class="vid-skeleton vid-skeleton-block"></div></section>
 				</div>
-				<section class="vid-card vid-heads-card"><div class="vid-skeleton vid-skeleton-block"></div></section>
 
 				<section class="vid-card vid-check vid-flow-card" aria-label="${__("How the data flows")}">
 					<div class="vid-skeleton vid-skeleton-block"></div>
 				</section>
 
-				<div class="vid-section-head">
-					<div class="vid-section-title">${__("Open a list")}</div>
-					<div class="vid-section-sub">${__(
-						"See the rows behind the numbers, export them, or click a patient to open their page."
-					)}</div>
-				</div>
-				<section class="vid-lists" aria-label="${__("Lists")}">
+				<section class="vid-card vid-lists-card" aria-label="${__("Lists")}">
+					<div class="vid-card-head">
+						<div class="vid-card-title">${__("Open a list")}</div>
+						<div class="vid-card-sub">${__(
+							"See the rows behind the numbers, export them, or click a patient to open their page."
+						)}</div>
+					</div>
+					<div class="vid-lists">
 					${VID_LISTS.map(
 						(l) => `<button type="button" class="vid-list-card" data-status="${
 							l.value
@@ -296,6 +294,7 @@ class VisitInvoiceDetails {
 							<span class="vid-list-what">${l.what}</span>
 						</button>`
 					).join("")}
+					</div>
 				</section>
 				<section class="vid-card vid-results" hidden>
 					<div class="vid-results-head">
@@ -340,9 +339,14 @@ class VisitInvoiceDetails {
 		this.$chips = this.$root.find(".vid-chips");
 		this.$kpis = this.$root.find(".vid-kpis");
 		this.$check = this.$root.find(".vid-check");
-		this.$match = this.$root.find(".vid-match-card");
 		this.$money = this.$root.find(".vid-money");
 		this.$heads = this.$root.find(".vid-heads-card");
+		$(window)
+			.off("resize.vidheads")
+			.on(
+				"resize.vidheads",
+				frappe.utils.debounce(() => this.fit_heads(), 150)
+			);
 		this.$table = this.$root.find(".vid-table-wrap");
 		this.$pager = this.$root.find(".vid-pager");
 		this.date_from = this.make_date_control(".vid-date-from");
@@ -726,10 +730,7 @@ class VisitInvoiceDetails {
 					total_rows = 0,
 					tab_counts = {},
 					unclaimed_reasons = [],
-					match = null,
 				} = r.message || {};
-				this.last_match = match;
-				this.render_match();
 				this.last_reasons = unclaimed_reasons;
 				this.last_counts = tab_counts;
 				this.render_summary(summary);
@@ -743,7 +744,6 @@ class VisitInvoiceDetails {
 					<button type="button" class="btn btn-default btn-xs vid-retry">${__("Try again")}</button></div>`;
 				// Never leave old or placeholder numbers looking current.
 				this.$check.html(retry);
-				this.$match.html("");
 				this.$money.html("");
 				this.$heads.html("");
 				this.$table.html("");
@@ -901,74 +901,6 @@ class VisitInvoiceDetails {
 						extra: stops(__("no bill, nothing to claim")),
 						open: kind("visits_no_bill"),
 					})}
-				</div>
-			</div>
-		`);
-	}
-
-	render_match() {
-		// "Does it match?": the claims against their bills (always, for the
-		// chosen dates).
-		const m = this.last_match;
-		if (!m) return;
-		const ok = (text) =>
-			`<span class="vid-verdict vid-verdict-ok">${frappe.utils.icon(
-				"check",
-				"xs"
-			)} ${text}</span>`;
-		const bad = (text, tone = "bad") =>
-			`<span class="vid-verdict vid-verdict-${tone}">${text}</span>`;
-		const diff_cell = (a, b, differ) => {
-			const d = flt(b) - flt(a);
-			if (!differ && Math.abs(d) < 1) return ok(__("Same"));
-			if (!differ)
-				return ok(
-					__("Same (paise: {0})", [
-						`${d > 0 ? "+" : "−"}${format_currency(Math.abs(d), "INR", 2)}`,
-					])
-				);
-			return bad(__("{0} differ", [vid_num(differ)]));
-		};
-		const claims_rows = (m.amounts || [])
-			.map(
-				(a) => `<tr>
-					<td>${vid_esc(a.label)}</td>
-					<td class="vid-num">${vid_money(a.bills)}</td>
-					<td class="vid-num">${vid_money(a.claims)}</td>
-					<td>${diff_cell(a.bills, a.claims, a.claims_differ)}</td>
-				</tr>`
-			)
-			.join("");
-		const all_ok = (m.amounts || []).every((a) => !a.claims_differ);
-
-		this.$match.html(`
-			<div class="vid-card-head">
-				<div class="vid-card-title">${__("Does it match?")}</div>
-				<div class="vid-card-sub">${__("Every claim must carry exactly the amounts of its bill.")}</div>
-			</div>
-			<div class="vid-match">
-				<div class="vid-match-panel">
-					<div class="vid-match-head">
-						<div>
-							<div class="vid-match-title">${__("Claims against their bills")}</div>
-							<div class="vid-match-sub">${__("{0} claims, one per bill, for the chosen dates", [
-								vid_num(m.claims),
-							])}</div>
-						</div>
-						${all_ok ? ok(__("All match")) : bad(__("Some claims differ from their bill"))}
-					</div>
-					<table class="vid-match-table">
-						<thead><tr>
-							<th>${__("Amount")}</th>
-							<th class="vid-num">${__("On the bills")}</th>
-							<th class="vid-num">${__("In the claims")}</th>
-							<th>${__("Result")}</th>
-						</tr></thead>
-						<tbody>${claims_rows}</tbody>
-					</table>
-					<div class="vid-match-note">${__(
-						"A claim keeps whole rupees, so the totals can differ by a few paise only."
-					)}</div>
 				</div>
 			</div>
 		`);
@@ -1201,6 +1133,7 @@ class VisitInvoiceDetails {
 		const heads = (s.by_account_head || []).filter((h) => flt(h.discount) > 0);
 		if (!heads.length) {
 			this.$heads.html("").hide();
+			this.$root.find(".vid-top-grid").addClass("vid-top-one");
 			return;
 		}
 		const shown = this.state.all_heads ? heads : heads.slice(0, VID_HEADS_SHOWN);
@@ -1222,6 +1155,7 @@ class VisitInvoiceDetails {
 				part,
 				discount
 			)}%"></span></span>${vid_pct(part, discount)}%</span>`;
+		this.$root.find(".vid-top-grid").removeClass("vid-top-one");
 		this.$heads.show().html(`
 			<div class="vid-card-head">
 				<div class="vid-card-title">${__("Discount by account head")}</div>
@@ -1268,6 +1202,17 @@ class VisitInvoiceDetails {
 					: ""
 			}
 		`);
+		this.fit_heads();
+	}
+
+	// Side by side, the account head card takes the Bill summary's height
+	// and its table scrolls inside, so both cards end on the same line.
+	fit_heads() {
+		const $h = this.$heads;
+		$h.css("height", "");
+		if (!$h.is(":visible") || window.innerWidth < 1400) return;
+		const height = this.$money.outerHeight();
+		if (height) $h.css("height", height);
 	}
 
 	returns_note(s) {
@@ -1914,15 +1859,16 @@ class VisitInvoiceDetails {
 /* One calm look: white cards, thin grey borders, grey table headings.
    Colour only carries meaning — payer dots, discount (green), review
    (amber), returns (red) — and is the same everywhere on the page. */
-.vid-page{--vid-green:#1e3a5f;--vid-hl:#eef2f7;--vid-line:var(--border-color,#e4e7ec);
-	--vid-head:var(--subtle-fg,#f8f9fa);--vid-ink:var(--heading-color,var(--text-color));--vid-accent:#1e3a5f;
+.vid-page{--vid-green:#293d3d;--vid-hl:#edf3f3;--vid-line:var(--border-color,#e4e7ec);
+	--vid-head:var(--subtle-fg,#f8f9fa);--vid-ink:var(--heading-color,var(--text-color));--vid-accent:#293d3d;
 	--vid-radius:10px;display:flex;flex-direction:column;gap:16px;padding:4px 0 40px;}
 /* Nothing on this page may make the page wider than the screen: wide
    tables scroll inside their own box instead. */
-.vid-page{max-width:100%;min-width:0;overflow-x:clip;}
+.vid-page{max-width:100%;min-width:0;overflow-x:clip;font-family:var(--font-stack,"InterVariable","Inter",-apple-system,sans-serif);}
+.vid-page button,.vid-page input,.vid-page select,.vid-page table{font-family:inherit;}
 .vid-page > *{min-width:0;max-width:100%;}
 .vid-page,.vid-card{--c-ink:var(--vid-ink);--c-head:var(--card-bg);--c-th:var(--vid-head);--c-line:var(--vid-line);--c-th-line:var(--vid-line);--c-hover:var(--subtle-fg,#f8f9fa);}
-.vid-loading .vid-table-wrap,.vid-loading .vid-kpis,.vid-loading .vid-summary-grid,.vid-loading .vid-check{opacity:.55;transition:opacity .15s;}
+.vid-loading .vid-table-wrap,.vid-loading .vid-kpis,.vid-loading .vid-check{opacity:.55;transition:opacity .15s;}
 .vid-muted{color:var(--text-muted);}
 .vid-link{color:var(--vid-accent);font-weight:600;}
 .vid-card{background:var(--card-bg);border:1px solid var(--vid-line);border-radius:var(--vid-radius);min-width:0;overflow:hidden;
@@ -1935,27 +1881,8 @@ class VisitInvoiceDetails {
 .vid-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:0;flex:none;}
 
 /* Top line: what the numbers cover, and when the data last synced */
-/* Does it match? */
-.vid-match{display:block;}
 
-.vid-match-panel{padding:16px 18px 18px;min-width:0;}
-.vid-match-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;}
-.vid-match-title{font-size:13.5px;font-weight:600;color:var(--text-color);}
-.vid-match-sub{font-size:12px;color:var(--text-muted);margin-top:2px;}
-.vid-match-table{width:100%;border-collapse:collapse;font-size:12.5px;}
-.vid-match-table th{font-size:11.5px;font-weight:600;color:var(--text-muted);text-align:left;padding:7px 8px;border-bottom:1px solid var(--vid-line);background:var(--vid-head);}
-.vid-match-table td{padding:8px;border-bottom:1px solid var(--vid-line);color:var(--text-color);}
-.vid-match-table .vid-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
-.vid-match-table + .vid-match-table{margin-top:12px;}
-.vid-match-note{font-size:12px;color:var(--text-muted);margin-top:8px;line-height:1.45;}
-.vid-verdict{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;margin:1px 0;}
-.vid-verdict .icon{stroke:currentColor;}
-.vid-verdict-ok{background:color-mix(in srgb,var(--vid-accent) 10%,var(--card-bg,#fff));color:var(--vid-accent);}
-.vid-verdict-warn{background:#fffaeb;color:#b54708;}
-.vid-verdict-bad{background:#fef3f2;color:#b42318;}
-.vid-section-head{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;margin:6px 2px -4px;}
-.vid-section-title{font-size:14px;font-weight:600;color:var(--text-color);}
-.vid-section-sub{font-size:12px;color:var(--text-muted);}
+.vid-lists-card .vid-lists{padding:16px 18px 18px;}
 
 /* How the data flows: four stages, left to right */
 .vid-flow-card{--c-ink:#344054;--c-head:#f8fafc;--c-line:#e4e7ec;}
@@ -1966,8 +1893,8 @@ class VisitInvoiceDetails {
 .vid-pipe-arrow{grid-row:1 / span 4;}
 .vid-pipe-head{display:flex;gap:10px;align-items:flex-start;min-height:42px;margin-bottom:2px;}
 .vid-pipe-head > span:last-child{display:flex;flex-direction:column;font-size:12px;color:var(--text-muted);line-height:1.35;}
-.vid-pipe-head b{font-size:13.5px;color:var(--text-color);}
-.vid-pipe-no{flex-shrink:0;width:24px;height:24px;border-radius:50%;background:var(--vid-accent);color:#fff;font-size:12px;font-weight:700;
+.vid-pipe-head b{font-size:13px;color:var(--text-color);}
+.vid-pipe-no{flex-shrink:0;width:24px;height:24px;border-radius:50%;background:var(--vid-accent);color:#fff;font-size:12px;font-weight:600;
 	display:flex;align-items:center;justify-content:center;}
 .vid-pipe-arrow{display:flex;align-items:center;justify-content:center;color:var(--gray-400,#98a2b3);padding-top:44px;}
 .vid-node{--n-bg:#fff;--n-line:#e4e7ec;--n-bar:#98a2b3;display:flex;flex-direction:column;gap:2px;text-align:left;width:100%;
@@ -1977,7 +1904,7 @@ button.vid-node{cursor:pointer;transition:box-shadow .15s,border-color .15s;}
 button.vid-node:hover{box-shadow:0 2px 8px rgba(16,24,40,.08);border-color:var(--n-bar);}
 button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;}
 .vid-node-label{font-size:12px;font-weight:600;color:var(--text-muted);}
-.vid-node-value{font-size:22px;font-weight:700;line-height:1.2;color:var(--text-color);font-variant-numeric:tabular-nums;}
+.vid-node-value{font-size:22px;font-weight:600;line-height:1.2;color:var(--text-color);font-variant-numeric:tabular-nums;}
 .vid-node-note{font-size:12px;color:var(--text-muted);line-height:1.4;}
 .vid-node-lines{display:flex;flex-direction:column;gap:2px;margin-top:4px;padding-top:6px;border-top:1px dashed var(--n-line);}
 .vid-node-line{font-size:12px;color:var(--text-color);line-height:1.4;}
@@ -2004,8 +1931,8 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 }
 .vid-intro{display:flex;justify-content:space-between;align-items:flex-end;gap:8px 24px;flex-wrap:wrap;}
 .vid-intro-text{display:flex;flex-direction:column;gap:2px;min-width:0;}
-.vid-scope{font-size:15px;font-weight:600;color:var(--vid-ink);}
-.vid-intro-sub{font-size:12.5px;color:var(--text-muted);max-width:760px;line-height:1.45;}
+.vid-scope{font-size:14px;font-weight:600;color:var(--vid-ink);}
+.vid-intro-sub{font-size:13px;color:var(--text-muted);max-width:760px;line-height:1.45;}
 .vid-context{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:12px;color:var(--text-muted);}
 .vid-context > span{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--vid-line);border-radius:999px;background:var(--card-bg);}
 .vid-sync .vid-dot{width:7px;height:7px;margin:0;background:var(--green-500,#12b76a);}
@@ -2017,7 +1944,7 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-filter-row{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;}
 .vid-filter-row > .vid-field{flex:1 1 120px;}
 .vid-filter-row > .vid-field-wide{flex:2 1 180px;}
-.vid-field{display:flex;flex-direction:column;gap:5px;margin:0;font-size:11.5px;font-weight:500;color:var(--text-muted);min-width:0;}
+.vid-field{display:flex;flex-direction:column;gap:5px;margin:0;font-size:12px;font-weight:500;color:var(--text-muted);min-width:0;}
 .vid-field .form-control{height:32px;font-size:13px;width:100%;min-width:0;}
 .vid-field-date .form-group,.vid-field-date .frappe-control{margin:0 !important;}
 .vid-clear-btn{height:32px;white-space:nowrap;flex:none;}
@@ -2042,15 +1969,15 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-tone-amber{--t-dot:var(--orange-500,#f79009);--t-ink:var(--text-on-orange,#b54708);}
 .vid-tone-ok{--t-dot:var(--green-500,#12b76a);--t-ink:var(--vid-green);}
 .vid-tone-green{--t-dot:var(--green-500,#12b76a);}
-.vid-count-label{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:var(--text-muted);}
+.vid-count-label{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--text-muted);}
 .vid-count-label::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--t-dot);flex:none;}
-.vid-count-value{font-size:24px;font-weight:650;color:var(--t-ink);font-variant-numeric:tabular-nums;margin-top:6px;line-height:1.15;
+.vid-count-value{font-size:22px;font-weight:600;color:var(--t-ink);font-variant-numeric:tabular-nums;margin-top:6px;line-height:1.15;
 	white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .vid-count-what{font-size:12px;color:var(--text-muted);margin-top:3px;line-height:1.4;}
-.vid-count-note{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--vid-line);font-size:11.5px;color:var(--text-muted);}
+.vid-count-note{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--vid-line);font-size:12px;color:var(--text-muted);}
 .vid-count-note:empty{display:none;}
 .vid-count-note:has(.vid-statusbar){display:block;}
-.vid-split{font-size:11.5px;color:var(--text-muted);line-height:1.5;display:inline-flex;align-items:center;}
+.vid-split{font-size:12px;color:var(--text-muted);line-height:1.5;display:inline-flex;align-items:center;}
 .vid-split b{color:var(--text-color);font-weight:600;font-variant-numeric:tabular-nums;margin-right:4px;}
 .vid-split .vid-dot{width:7px;height:7px;margin-right:5px;}
 .vid-statusbar{display:flex;width:100%;height:6px;border-radius:3px;overflow:hidden;background:var(--vid-line);margin-bottom:7px;gap:1px;}
@@ -2064,7 +1991,7 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
 .vid-check-group{padding:12px 18px 16px;min-width:0;}
 .vid-check-group + .vid-check-group{border-left:1px solid var(--vid-line);}
-.vid-check-group-title{display:flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:var(--text-muted);margin-bottom:10px;}
+.vid-check-group-title{display:flex;align-items:center;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:10px;}
 .vid-check-cells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
 .vid-check-cell{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;text-align:left;font:inherit;min-width:0;
 	border:1px solid var(--vid-line);border-radius:8px;background:var(--card-bg);cursor:pointer;transition:border-color .15s,background .15s;}
@@ -2072,8 +1999,8 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-check-cell:disabled{cursor:default;}
 .vid-check-cell:focus-visible{outline:2px solid var(--vid-accent);outline-offset:2px;}
 .vid-check-label{font-size:12px;font-weight:500;color:var(--text-color);}
-.vid-check-value{font-size:22px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--vid-ink);}
-.vid-check-sub{font-size:11.5px;color:var(--text-muted);line-height:1.35;}
+.vid-check-value{font-size:22px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--vid-ink);}
+.vid-check-sub{font-size:12px;color:var(--text-muted);line-height:1.35;}
 .vid-check-ok .vid-check-value{color:var(--vid-green);}
 .vid-check-warn{border-color:color-mix(in srgb,var(--orange-500,#f79009) 45%,var(--vid-line));background:color-mix(in srgb,var(--orange-500,#f79009) 6%,var(--card-bg,#fff));}
 .vid-check-warn .vid-check-value{color:var(--text-on-orange,#b54708);}
@@ -2092,7 +2019,7 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-att-row:hover{background:var(--subtle-fg,#f8f9fa);}
 .vid-att-row.active{border-color:var(--a-colour);background:var(--a-bg,var(--subtle-fg));}
 .vid-att-row:focus-visible{outline:2px solid var(--vid-accent);outline-offset:2px;}
-.vid-att-count{min-width:40px;font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--a-colour);}
+.vid-att-count{min-width:40px;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--a-colour);}
 .vid-att-text{display:flex;flex-direction:column;flex:1;min-width:0;font-size:12px;color:var(--text-muted);line-height:1.35;}
 .vid-att-text b{font-size:13px;color:var(--text-color);font-weight:600;}
 .vid-att-go{color:var(--text-muted);font-size:16px;}
@@ -2102,18 +2029,16 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-att-ok{--a-colour:var(--green-600,#039855);--a-bg:var(--vid-hl);}
 
 /* Bill summary (statement) and account heads */
-.vid-summary-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;}
-.vid-summary-grid > .vid-card{max-width:none;}
 .vid-statement{width:100%;border-collapse:collapse;font-size:13px;}
-.vid-statement th{font-size:11px;font-weight:600;letter-spacing:.3px;text-transform:uppercase;color:var(--text-muted);padding:9px 18px;text-align:left;
+.vid-statement th{font-size:12px;font-weight:600;color:var(--text-muted);padding:9px 18px;text-align:left;
 	background:var(--vid-head);border-bottom:1px solid var(--vid-line);}
 .vid-statement td{padding:8px 18px;color:var(--text-color);}
 .vid-statement td.vid-r{font-variant-numeric:tabular-nums;white-space:nowrap;}
 .vid-st-less td{color:var(--text-muted);}
 .vid-st-less td.vid-r:nth-child(2){color:var(--text-on-orange,#b54708);}
-.vid-st-total td{font-weight:650;background:var(--vid-hl);border-top:1px solid var(--vid-line);border-bottom:1px solid var(--vid-line);padding-top:11px;padding-bottom:11px;color:var(--vid-green);}
-.vid-st-total td.vid-r:nth-child(2){font-size:15px;}
-.vid-st-group td{font-size:11px;letter-spacing:.3px;text-transform:uppercase;color:var(--text-muted);font-weight:600;padding-top:14px;padding-bottom:4px;}
+.vid-st-total td{font-weight:600;background:var(--vid-hl);border-top:1px solid var(--vid-line);border-bottom:1px solid var(--vid-line);padding-top:11px;padding-bottom:11px;color:var(--vid-green);}
+.vid-st-total td.vid-r:nth-child(2){font-size:14px;}
+.vid-st-group td{font-size:12px;color:var(--text-muted);font-weight:600;padding-top:14px;padding-bottom:4px;}
 .vid-st-payer td:first-child{padding-left:22px;}
 .vid-share-col{width:120px;}
 .vid-share{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px;color:var(--text-muted);font-size:12px;font-variant-numeric:tabular-nums;}
@@ -2122,8 +2047,15 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-returns-line{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;color:var(--text-on-red,#b42318);background:var(--bg-red,#fff5f4);}
 .vid-returns-line .vid-link{color:var(--text-on-red,#b42318);}
 .vid-returns-note{border:0;background:transparent;padding:0;font-size:12px;cursor:pointer;}
+/* Bill summary (left) and Discount by account head (right), side by side */
+.vid-top-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:16px;align-items:start;}
+.vid-top-grid > .vid-heads-card{display:flex;flex-direction:column;}
+.vid-top-grid > .vid-heads-card .vid-heads-wrap{flex:1 1 auto;min-height:0;}
+.vid-top-grid.vid-top-one{grid-template-columns:minmax(0,1fr);}
+.vid-top-grid > .vid-card{margin:0;}
+@media (max-width:1399px){.vid-top-grid{grid-template-columns:minmax(0,1fr);}}
 .vid-heads-wrap{overflow:auto;}
-.vid-heads-table{font-size:12.5px;}
+.vid-heads-table{font-size:13px;}
 .vid-heads-table td,.vid-heads-table th{padding:9px 8px;}
 .vid-heads-table .vid-share-track{width:36px;}
 .vid-heads-table .vid-share-col{width:auto;}
@@ -2147,10 +2079,10 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-list-card.active{border-color:var(--l-colour);box-shadow:0 0 0 3px color-mix(in srgb,var(--l-colour) 18%,transparent);
 	background:color-mix(in srgb,var(--l-colour) 5%,var(--card-bg,#fff));}
 .vid-list-card:focus-visible{outline:2px solid var(--vid-accent);outline-offset:2px;}
-.vid-list-label{font-size:12.5px;font-weight:600;color:var(--text-color);}
-.vid-list-count{font-size:22px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--vid-ink);}
+.vid-list-label{font-size:13px;font-weight:600;color:var(--text-color);}
+.vid-list-count{font-size:22px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--vid-ink);}
 .vid-list-zero .vid-list-count{color:var(--text-muted);}
-.vid-list-what{font-size:11.5px;color:var(--text-muted);line-height:1.35;}
+.vid-list-what{font-size:12px;color:var(--text-muted);line-height:1.35;}
 .vid-results[hidden]{display:none !important;}
 .vid-results-count{font-size:12px;color:var(--text-muted);}
 @media (max-width:1199px){.vid-lists{grid-template-columns:repeat(3,minmax(0,1fr));}}
@@ -2169,18 +2101,18 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-patient-page .vid-kpis{grid-template-columns:repeat(4,minmax(0,1fr));}
 .vid-views{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:var(--control-bg,#f3f3f3);}
 .vid-views-label{display:none;}
-.vid-view{border:0;background:transparent;padding:4px 12px;font-size:12.5px;font-weight:500;color:var(--text-muted);border-radius:6px;}
+.vid-view{border:0;background:transparent;padding:4px 12px;font-size:13px;font-weight:500;color:var(--text-muted);border-radius:6px;}
 .vid-view:hover{color:var(--text-color);}
 .vid-view.active{background:var(--card-bg);color:var(--text-color);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.1);}
 .vid-tabs{display:inline-flex;gap:4px;flex-wrap:wrap;}
-.vid-tab{border:1px solid var(--vid-line);background:var(--card-bg);padding:4px 12px;font-size:12.5px;font-weight:500;color:var(--text-muted);border-radius:999px;}
+.vid-tab{border:1px solid var(--vid-line);background:var(--card-bg);padding:4px 12px;font-size:13px;font-weight:500;color:var(--text-muted);border-radius:999px;}
 .vid-tab:hover{color:var(--text-color);border-color:var(--gray-400,#98a2b3);}
 .vid-tab.active{background:var(--vid-ink);border-color:var(--vid-ink);color:var(--card-bg);font-weight:600;}
 .vid-tab-amber.active{background:var(--orange-600,#dc6803);border-color:var(--orange-600,#dc6803);color:#fff;}
 .vid-tab-red.active{background:var(--red-600,#d92d20);border-color:var(--red-600,#d92d20);color:#fff;}
 .vid-tab-slate.active{background:var(--gray-600,#475467);border-color:var(--gray-600,#475467);color:#fff;}
 .vid-tab.active .vid-tab-count,.vid-view.active .vid-tab-count{color:inherit !important;opacity:.85;}
-.vid-tab-count{margin-left:6px;font-size:11.5px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+.vid-tab-count{margin-left:6px;font-size:12px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums;}
 .vid-tab-amber .vid-tab-count{color:var(--text-on-orange,#b54708);}
 .vid-tab-red .vid-tab-count{color:var(--text-on-red,#b42318);}
 .vid-columns-on{border-color:var(--vid-accent) !important;color:var(--vid-accent) !important;}
@@ -2190,7 +2122,7 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-fullscreen > .vid-results-head{border-radius:0;}
 .vid-columns-menu{min-width:250px;max-height:60vh;overflow:auto;padding:6px 0;z-index:1050;}
 .vid-columns-head{display:flex;justify-content:space-between;align-items:center;padding:4px 14px 8px;margin-bottom:4px;border-bottom:1px solid var(--vid-line);
-	font-size:11px;font-weight:600;letter-spacing:.3px;text-transform:uppercase;color:var(--text-muted);}
+	font-size:12px;font-weight:600;color:var(--text-muted);}
 .vid-col-reset{border:0;background:transparent;color:var(--vid-accent);font-size:12px;font-weight:600;padding:0;text-transform:none;letter-spacing:0;cursor:pointer;}
 .vid-columns-item{display:flex;align-items:center;gap:8px;padding:5px 14px;margin:0;font-size:13px;font-weight:400;color:var(--text-color);cursor:pointer;}
 .vid-columns-item:hover{background:var(--subtle-fg,#f8f9fa);}
@@ -2200,8 +2132,8 @@ button.vid-node:focus-visible{outline:2px solid var(--n-bar);outline-offset:2px;
 .vid-fullscreen .vid-table-wrap{flex:1;max-height:none;}
 body.vid-no-scroll{overflow:hidden;}
 .vid-c{text-align:center !important;}
-.vid-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;}
-.vid-table th{position:sticky;top:0;z-index:2;background:var(--vid-head);color:var(--text-muted);font-size:11px;font-weight:600;letter-spacing:.2px;
+.vid-table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;}
+.vid-table th{position:sticky;top:0;z-index:2;background:var(--vid-head);color:var(--text-muted);font-size:12px;font-weight:600;
 	text-align:left;padding:9px 10px;white-space:nowrap;border-bottom:1px solid var(--vid-line);}
 .vid-table td{padding:9px 10px;border-bottom:1px solid var(--vid-line);white-space:nowrap;vertical-align:top;background:var(--card-bg);color:var(--text-color);}
 .vid-table th:first-child,.vid-table td:first-child{padding-left:18px;}
@@ -2229,14 +2161,14 @@ body.vid-no-scroll{overflow:hidden;}
 .vid-id:hover,.vid-patient-link:hover{color:var(--vid-accent);text-decoration:underline;}
 .vid-patient-link{color:var(--text-color);font-weight:600;}
 .vid-two{display:flex;flex-direction:column;gap:2px;line-height:1.35;}
-.vid-sub{font-size:11.5px;color:var(--text-muted);min-height:15px;}
+.vid-sub{font-size:12px;color:var(--text-muted);min-height:15px;}
 .vid-r{text-align:right !important;font-variant-numeric:tabular-nums;}
 .vid-r .vid-two{align-items:flex-end;}
 .vid-table th.vid-r{white-space:normal;min-width:74px;max-width:100px;line-height:1.3;vertical-align:bottom;}
 .vid-clip{display:inline-block;max-width:140px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}
 .vid-clip-sm{max-width:100px;}
 .vid-clip-name{max-width:160px;}
-.vid-pill{display:inline-block;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;line-height:18px;}
+.vid-pill{display:inline-block;padding:0 7px;border-radius:999px;font-size:12px;font-weight:500;line-height:18px;}
 .vid-pill-yes{background:var(--bg-green,#e7f6ee);color:var(--text-on-green,#0e7a5f);}
 .vid-pill-warn{background:var(--bg-orange,#fff4e5);color:var(--text-on-orange,#b54708);}
 .vid-pill-return{background:var(--bg-red,#fdecec);color:var(--text-on-red,#b42318);}
@@ -2262,7 +2194,7 @@ body.vid-no-scroll{overflow:hidden;}
 .vid-vblock-novisit::before{background:var(--orange-500,#f79009);}
 .vid-vblock-returns::before{background:var(--red-500,#f04438);}
 .vid-vhead{display:flex;justify-content:space-between;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:9px 14px 8px 16px;border-bottom:1px solid var(--vid-line);}
-.vid-vtitle{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;}
+.vid-vtitle{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;}
 .vid-vtitle .vid-sub{min-height:0;}
 .vid-vclaims{display:flex;gap:10px;flex-wrap:wrap;}
 .vid-vclaim{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);}
@@ -2271,11 +2203,11 @@ body.vid-no-scroll{overflow:hidden;}
 .vid-mini th:nth-child(1){width:19%;}.vid-mini th:nth-child(2){width:18%;}
 .vid-mini th:nth-child(3),.vid-mini th:nth-child(4),.vid-mini th:nth-child(5),.vid-mini th:nth-child(6){width:11%;}
 .vid-mini td{overflow:hidden;text-overflow:ellipsis;}
-.vid-mini th{font-size:10.5px;font-weight:600;letter-spacing:.2px;text-transform:uppercase;color:var(--text-muted);padding:6px 10px;text-align:left;background:var(--vid-head);white-space:nowrap;}
+.vid-mini th{font-size:12px;font-weight:600;color:var(--text-muted);padding:6px 10px;text-align:left;background:var(--vid-head);white-space:nowrap;}
 .vid-mini td{padding:7px 10px;border-top:1px solid var(--vid-line);vertical-align:top;white-space:nowrap;}
 .vid-mini th:first-child,.vid-mini td:first-child{padding-left:16px;}
 .vid-mini td.vid-wrap{white-space:normal;min-width:140px;}
-.vid-mini .vid-reason{min-width:0;font-size:11.5px;color:var(--text-muted);margin-top:2px;}
+.vid-mini .vid-reason{min-width:0;font-size:12px;color:var(--text-muted);margin-top:2px;}
 .vid-mini-hl{color:var(--vid-green);font-weight:600;}
 .vid-mini th.vid-col-pt::before,.vid-mini th.vid-col-nwp::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;vertical-align:1px;}
 .vid-mini th.vid-col-pt::before{background:#f79009;}
@@ -2301,7 +2233,6 @@ body.vid-no-scroll{overflow:hidden;}
 	.vid-clip-name{max-width:130px;}
 	.vid-head-name{min-width:100px;max-width:140px;}
 }
-@media (max-width:1199px){.vid-summary-grid{grid-template-columns:minmax(0,1fr);}}
 @media (max-width:1199px){.vid-check-grid{grid-template-columns:minmax(0,1fr);}.vid-check-group + .vid-check-group{border-left:0;border-top:1px solid var(--vid-line);}}
 @media (max-width:991px){.vid-attention{grid-template-columns:minmax(0,1fr);}.vid-check-cells{grid-template-columns:minmax(0,1fr) minmax(0,1fr);}.vid-kpis,.vid-patient-page .vid-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media (max-width:767px){
@@ -2311,33 +2242,40 @@ body.vid-no-scroll{overflow:hidden;}
 	.vid-filter-row > .vid-field{flex:1 1 40%;}
 	.vid-results-note{display:none;}
 }
-/* Navy theme (Option C, chosen 2026-12-08): one navy colour plus greys.
-   Small cards and flow boxes get a full thin navy border; table cards keep
+/* Slate-green theme (the hospital system colour, 2026-12-09): one colour plus greys.
+   Small cards and flow boxes get a full thin slate-green border; table cards keep
    the plain grey border; card heads a light grey band. */
-.vid-page .vid-card-head{background:#f1f5f9;}
+.vid-page .vid-card-head{background:#f1f5f5;}
 .vid-node-value,.vid-list-count{color:var(--vid-accent);}
 .vid-node-stop .vid-node-value,.vid-list-zero .vid-list-count{color:var(--text-muted);}
 .vid-list-card{border:1px solid var(--vid-accent);}
 .vid-list-card::before{display:none;}
-.vid-verdict-ok{background:#eef2f7;color:var(--vid-accent);}
 .vid-share-track span{background:var(--vid-accent);}
 .vid-table th.vid-col-pt::before{background:#98a2b3;}
-.vid-table th.vid-col-nwp::before,.vid-mini th.vid-col-nwp::before{background:#1e3a5f;}
-.vid-table th.vid-col-hosp::before{background:#6b85a8;}
-.vid-table th.vid-col-donor::before{background:#94a9c4;}
+.vid-table th.vid-col-nwp::before,.vid-mini th.vid-col-nwp::before{background:#293d3d;}
+.vid-table th.vid-col-hosp::before{background:#7a9e9e;}
+.vid-table th.vid-col-donor::before{background:#a3c2c2;}
 .vid-mini th.vid-col-pt::before{background:#98a2b3;}
 .vid-vblock::before,.vid-att-row::before{display:none;}
-.vid-pill-opd,.vid-pill-ipd,.vid-pill-daycare,.vid-pill-admitted{background:#eef2f7;color:var(--vid-accent);}
-.vid-pill-yes{background:#eef2f7;color:var(--vid-accent);}
+.vid-pill-opd,.vid-pill-ipd,.vid-pill-daycare,.vid-pill-admitted{background:#edf3f3;color:var(--vid-accent);}
+.vid-pill-yes{background:#edf3f3;color:var(--vid-accent);}
 .vid-patient-link:hover{color:var(--vid-accent);}
 .vid-st-less td.vid-r:nth-child(2){color:var(--text-muted);}
 .vid-card-top{display:flex;align-items:center;gap:8px;margin-bottom:4px;}
 .vid-ico{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;
-	background:#dfe6ef;color:var(--vid-accent);}
-.vid-node,.vid-list-card{background:#f5f7fa;}
+	background:#e0ebeb;color:var(--vid-accent);}
+.vid-node,.vid-list-card{background:#f7fafa;}
 .vid-node-stop .vid-ico{background:#e9ecf0;color:var(--text-muted);}
 .vid-node.vid-node-stop{background:var(--vid-head);}
-button.vid-node:hover,.vid-list-card:hover{background:#eef2f7;}
+button.vid-node:hover,.vid-list-card:hover{background:#edf3f3;}
+/* Light headers (2026-12-09, like the Bahmni app): card headers sit on a very
+   light tint of the page colour with dark text; only the table column headings
+   get a clear (still light) colour. Table bodies stay white. */
+.vid-page{--vid-cardhead-bg:#f1f6f6;--vid-th-bg:#d6e7e7;}
+.vid-page .vid-card-head,.vid-page .vid-results-head{background:var(--vid-cardhead-bg);}
+.vid-page .vid-card-head .vid-card-title,.vid-page .vid-results-title{color:var(--vid-accent);}
+.vid-page .vid-table th,.vid-page .vid-statement th,.vid-page .vid-mini th{background:var(--vid-th-bg);color:var(--vid-accent);}
+.vid-page .vid-table td.vid-col-hl{background:transparent;}
 `;
 		document.head.appendChild(style);
 	}
@@ -2897,27 +2835,27 @@ class VisitInvoicePatient {
 		style.id = "vid-patient-style";
 		style.textContent = `
 .vid-pt-hero{display:flex;flex-direction:column;gap:10px;}
-.vid-pt-back{font-size:12.5px;color:var(--text-muted);font-weight:500;align-self:flex-start;border:0;background:transparent;padding:0;cursor:pointer;}
+.vid-pt-back{font-size:13px;color:var(--text-muted);font-weight:500;align-self:flex-start;border:0;background:transparent;padding:0;cursor:pointer;}
 .vid-pt-back:hover{color:var(--text-color);text-decoration:none;}
 .vid-pt-hero-main{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
 .vid-pt-avatar{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;
-	background:var(--bg-blue,#e8f1fd);color:var(--text-on-blue,#1d5fb8);font-weight:650;font-size:16px;}
+	background:var(--bg-blue,#e8f1fd);color:var(--text-on-blue,#1d5fb8);font-weight:600;font-size:16px;}
 .vid-pt-hero-text{flex:1;min-width:200px;}
-.vid-pt-name{font-size:20px;font-weight:650;color:var(--heading-color,var(--text-color));line-height:1.25;}
-.vid-pt-facts{font-size:12.5px;color:var(--text-muted);margin-top:3px;}
+.vid-pt-name{font-size:20px;font-weight:600;color:var(--heading-color,var(--text-color));line-height:1.25;}
+.vid-pt-facts{font-size:13px;color:var(--text-muted);margin-top:3px;}
 .vid-pt-facts b{color:var(--text-color);font-weight:600;}
 .vid-pt-sep{margin:0 7px;color:var(--gray-400,#98a2b3);}
 .vid-pt-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.vid-pt-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;}
+.vid-pt-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;}
 .vid-pt-top .vid-money{max-width:none !important;}
 .vid-pt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;padding:14px 18px;}
 @media (max-width:1399px){.vid-pt-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
 .vid-pt-item{display:flex;flex-direction:column;gap:2px;min-width:0;}
-.vid-pt-item span{font-size:11.5px;color:var(--text-muted);}
+.vid-pt-item span{font-size:12px;color:var(--text-muted);}
 .vid-pt-item b{font-size:13px;font-weight:600;color:var(--text-color);overflow-wrap:anywhere;}
 .vid-patient-page .vid-money{max-width:520px;}
 .vid-pt-bills{display:block;min-width:120px;max-width:220px;white-space:normal;line-height:1.35;}
-.vid-patient-link{color:var(--text-color);font-weight:700;}
+.vid-patient-link{color:var(--text-color);font-weight:600;}
 .vid-patient-link:hover{color:#0b6580;text-decoration:underline;}
 @media (max-width:991px){.vid-pt-top{grid-template-columns:minmax(0,1fr);}}
 .vid-prow{cursor:pointer;}
@@ -2946,22 +2884,35 @@ class VisitInvoicePatient {
 	background:var(--vid-head);border:1px solid var(--vid-line);color:var(--text-muted);}
 .vid-patient-page .vid-kpis{grid-template-columns:repeat(4,minmax(0,1fr));}
 .vid-patient-page .vid-count{--t-dot:var(--vid-accent);--t-ink:var(--vid-ink);border:1px solid var(--vid-accent);}
-.vid-patient-page .vid-count-value{font-size:28px;}
+.vid-patient-page .vid-count-value{font-size:22px;}
 .vid-patient-page .vid-st-total td{background:var(--vid-head);color:var(--vid-ink);}
 .vid-pt-grid .vid-pt-item{padding:8px 10px;border-radius:8px;background:var(--vid-head);}
-.vid-pt-visit td{background:#e3eaf3 !important;border-top:1px solid #c9d5e4 !important;}
-.vid-pt-visit .vid-pt-vdate{color:var(--vid-accent);font-weight:600;font-size:12.5px;}
+.vid-pt-visit td{background:var(--pt-tint) !important;border-top:1px solid var(--pt-line) !important;}
+.vid-pt-visit .vid-pt-vdate{color:var(--vid-accent);font-weight:600;font-size:13px;}
 .vid-pt-visit .vid-pt-diag{color:var(--vid-accent);font-weight:600;}
-.vid-pt-visit .vid-link,.vid-pt-visit a{color:var(--vid-accent);font-weight:700;}
-.vid-patient-page .vid-pt-visit .vid-pill{background:#fff;color:var(--vid-accent);border-color:#c9d5e4;}
+.vid-pt-visit .vid-link,.vid-pt-visit a{color:var(--vid-accent);font-weight:600;}
+.vid-patient-page .vid-pt-visit .vid-pill{background:#fff;color:var(--vid-accent);border-color:var(--pt-line);}
 .vid-pt-bill:hover td{background:var(--subtle-fg,#f8f9fa);}
 .vid-patient-page .vid-pill{background:var(--vid-head);color:var(--text-color);border:1px solid var(--vid-line);}
 .vid-patient-page .vid-pill-pending,.vid-patient-page .vid-pill-yes{background:color-mix(in srgb,var(--vid-accent) 10%,var(--card-bg,#fff));
 	color:var(--vid-accent);border-color:transparent;}
-.vid-patient-page .vid-table th.vid-col-hl{background:var(--vid-head) !important;color:var(--text-muted) !important;}
+.vid-patient-page .vid-table th.vid-col-hl{background:var(--vid-th-bg) !important;color:var(--vid-accent) !important;}
 .vid-patient-page .vid-table td.vid-col-hl{background:var(--card-bg,#fff) !important;color:var(--vid-ink) !important;}
 .vid-patient-page .vid-pt-bill:hover td,.vid-patient-page .vid-pt-bill:hover td.vid-col-hl{background:var(--subtle-fg,#f8f9fa) !important;}
 .vid-patient-page .vid-row-return td{background:var(--card-bg,#fff) !important;color:var(--text-muted) !important;}
+/* The patient page has its own colour (teal) and a filled header, so it
+   reads as a different page from the navy overview. */
+.vid-page.vid-patient-page{--vid-accent:#0f766e;--vid-green:#0f766e;--vid-hl:#e6f4f1;--pt-tint:#e2f3ef;--pt-line:#b9e0d7;}
+.vid-page.vid-patient-page{--vid-cardhead-bg:#eef7f5;--vid-th-bg:#cfe9e3;}
+.vid-patient-page .vid-pt-hero{background:var(--vid-cardhead-bg);border-color:#b9e0d7;}
+.vid-patient-page .vid-pt-name{color:var(--vid-accent);}
+.vid-patient-page .vid-pt-back{color:var(--vid-accent);}
+.vid-patient-page .vid-pt-avatar{background:var(--vid-accent);color:#fff;}
+.vid-patient-page .vid-pt-fact{background:#fff;border-color:#b9e0d7;}
+.vid-patient-page .vid-pt-hero-actions .vid-pill{background:#fff;border:1px solid #b9e0d7;color:var(--vid-accent);}
+.vid-patient-page .vid-pt-hero-actions .btn{background:var(--vid-accent);border-color:var(--vid-accent);color:#fff;font-weight:600;}
+.vid-patient-page .vid-pill-opd,.vid-patient-page .vid-pill-ipd,.vid-patient-page .vid-pill-daycare,.vid-patient-page .vid-pill-admitted,
+.vid-patient-page .vid-pill-yes{background:var(--pt-tint);color:var(--vid-accent);}
 `;
 		document.head.appendChild(style);
 	}
