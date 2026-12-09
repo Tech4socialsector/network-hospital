@@ -1,64 +1,21 @@
-frappe.realtime.on("org_sync_push_complete", (data) => {
-	frappe.msgprint({
-		title: __(data.title),
-		indicator: "green",
-		message: data.message,
-	});
-	if (cur_frm && cur_frm.doctype === "Org Sync Settings") {
-		cur_frm.reload_doc();
-	}
-});
-
 frappe.ui.form.on("Org Sync Settings", {
-	sync_mode(frm) {
-		frm.trigger("refresh");
-	},
-
 	refresh(frm) {
 		frm.clear_custom_buttons();
-		// When central collects this site's data, this site never sends on
-		// its own, so its Run Now / Retry buttons have nothing to do.
-		if (frm.doc.sync_mode === "Central Fetches From This Site") return;
+		// Central collects this site's data on its own schedule; this site
+		// never sends anything by itself. The only action here marks every
+		// record to be collected again, e.g. after moving to a new central.
+		if (frm.doc.is_central_site) return;
 
-		frm.add_custom_button(__("Run Now"), () => {
-			frappe.call({
-				method: "nwp.nwp.doctype.org_sync_settings.org_sync_settings.run_now",
-				freeze: true,
-				freeze_message: __("Starting sync..."),
-				callback: (r) => {
-					// This only confirms the push has been QUEUED, not that
-					// it's finished — the actual work runs in the
-					// background (it can involve thousands of records, so
-					// it must not block here). The real "Push Complete"
-					// popup arrives on its own a bit later, via the
-					// progress bar and completion notification the
-					// background job sends when it actually finishes.
-					frappe.show_alert(
-						{ message: r.message || __("Sync started."), indicator: "blue" },
-						10
-					);
-				},
-			});
-		});
-
-		frm.add_custom_button(__("Retry Failed Records (Slowly)"), () => {
+		frm.add_custom_button(__("Send Everything Again"), () => {
 			frappe.confirm(
 				__(
-					"This re-attempts only the records currently stuck with an error, one at a time with a real pause between each. It can take several minutes for a large number of failures. Continue?"
+					"Every record on this site is marked as not yet sent, so central collects all of it again on its next fetch. Use this after moving to a new central site. Records central already has are updated, not duplicated. Continue?"
 				),
-				() => {
+				() =>
 					frappe.call({
-						method: "nwp.nwp.doctype.org_sync_settings.org_sync_settings.retry_failed_slowly",
+						method: "nwp.nwp.doctype.org_sync_settings.org_sync_settings.resend_all",
 						freeze: true,
-						freeze_message: __("Starting slow retry..."),
-						callback: (r) => {
-							frappe.show_alert(
-								{ message: r.message || __("Retry started."), indicator: "blue" },
-								10
-							);
-						},
-					});
-				}
+					})
 			);
 		});
 	},

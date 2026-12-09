@@ -7,9 +7,17 @@ from datetime import datetime, timedelta
 import frappe
 import requests
 import urllib3
+from croniter import croniter
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_time, getdate, now_datetime, time_diff_in_seconds
+from frappe.utils import cint, flt, get_datetime, get_time, getdate, now_datetime
+
+from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
+	ALLOWED_INTERVAL_MINUTES,
+	DAILY_FREQUENCY,
+	daily_cron,
+	interval_cron,
+)
 
 # The NWP account head and the Tribal top-up rate are no longer fixed
 # here — each hospital's own record (Contribution tab) holds its own
@@ -28,7 +36,23 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class HMISSyncSettings(Document):
-	pass
+	def validate(self):
+		if (
+			self.enable_hmis_sync
+			and self.sync_frequency != DAILY_FREQUENCY
+			and cint(self.poll_interval_minutes) not in ALLOWED_INTERVAL_MINUTES
+		):
+			frappe.throw(
+				_(
+					"Poll Interval must be one of: {0} minutes, so the sync can repeat at exactly that interval."
+				).format(", ".join(str(m) for m in ALLOWED_INTERVAL_MINUTES))
+			)
+
+	def on_update(self):
+		sync_scheduled_jobs()
+
+	def on_trash(self):
+		sync_scheduled_jobs(exclude=self.name)
 
 
 def _active_settings():
@@ -960,28 +984,106 @@ def _run_now_job(settings_name=None, notify_user=None):
 		)
 
 
-def _should_run_now(settings):
-	"""The scheduler itself ticks every 15 minutes (hooks.py) — this
-	decides, on each of those ticks, whether it's actually time to hit
-	this hospital's Metabase, based on its own chosen Sync Frequency."""
-	if settings.sync_frequency == "Daily At A Specific Time":
-		if settings.last_run_at and getdate(settings.last_run_at) == getdate(now_datetime()):
-			return False  # already ran today
-		today = now_datetime().date()
-		target = datetime.combine(today, get_time(settings.sync_time or "02:00:00"))
-		now = datetime.combine(today, now_datetime().time())
-		# Not an upper-bounded window: a late-firing tick (worker backlog,
-		# a deploy in progress) must still catch on the same day instead
-		# of silently skipping it entirely.
-		return now >= target
+# The automatic sync runs as its own Scheduled Job Type(s), created from the
+# HMIS Sync Settings records (see sync_scheduled_jobs): one job per distinct
+# schedule, firing at exactly the chosen time. Nothing polls every few
+# minutes to ask "is it time yet?".
+SCHEDULED_JOB_METHOD = "nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.run_scheduled_sync"
+SCHEDULED_JOB_ID = "hmis-sync-scheduled"
 
-	interval_minutes = max(15, cint(settings.poll_interval_minutes) or 60)
-	if not settings.last_run_at:
+
+def _sync_cron(settings):
+	if settings.sync_frequency == DAILY_FREQUENCY:
+		return daily_cron(settings.sync_time or "02:00:00")
+	return interval_cron(settings.poll_interval_minutes)
+
+
+def _get_or_create_scheduler_event():
+	"""bench migrate deletes every Scheduled Job Type that isn't listed in
+	hooks.py unless it's linked to a Scheduler Event, so this link keeps
+	the jobs alive across deploys."""
+	name = frappe.db.get_value("Scheduler Event", {"method": SCHEDULED_JOB_METHOD})
+	if name:
+		return name
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Scheduler Event",
+				"scheduled_against": "HMIS Sync Settings",
+				"method": SCHEDULED_JOB_METHOD,
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
+
+
+def sync_scheduled_jobs(exclude=None):
+	"""Keeps exactly one Scheduled Job Type per distinct schedule used by an
+	enabled hospital, and removes the rest. Safe to call any number of
+	times; writes nothing when the jobs already match. Runs on every
+	settings save or delete, after every migrate, and hourly as a
+	self-check."""
+	wanted = set()
+	for name in frappe.get_all("HMIS Sync Settings", filters={"enable_hmis_sync": 1}, pluck="name"):
+		if name != exclude:
+			wanted.add(_sync_cron(frappe.get_doc("HMIS Sync Settings", name)))
+
+	existing = frappe.get_all(
+		"Scheduled Job Type",
+		filters={"method": SCHEDULED_JOB_METHOD},
+		fields=["name", "frequency", "cron_format"],
+	)
+	have = set()
+	for job in existing:
+		if job.frequency == "Cron" and job.cron_format in wanted and job.cron_format not in have:
+			have.add(job.cron_format)
+		else:
+			frappe.delete_doc("Scheduled Job Type", job.name, ignore_permissions=True)
+
+	missing = wanted - have
+	if not missing:
+		return
+	event = _get_or_create_scheduler_event()
+	for cron in sorted(missing):
+		frappe.get_doc(
+			{
+				"doctype": "Scheduled Job Type",
+				"method": SCHEDULED_JOB_METHOD,
+				"frequency": "Cron",
+				"cron_format": cron,
+				"scheduler_event": event,
+				"create_log": 1,
+			}
+		).insert(ignore_permissions=True)
+
+
+def run_scheduled_sync():
+	"""What the scheduled job calls. Hands the sync to the long queue (up to
+	an hour), since the scheduler's default queue stops a job after 5
+	minutes and a sync can take longer."""
+	frappe.enqueue(
+		scheduled_sync,
+		queue="long",
+		timeout=3600,
+		job_id=SCHEDULED_JOB_ID,
+		deduplicate=True,
+		scheduled=True,
+	)
+
+
+def _is_due(settings, now=None):
+	"""A hospital is due when its own schedule has fired since its last
+	scheduled run. Only scheduled runs count: a Run Now (for example just
+	after midnight) never makes the day's scheduled sync skip."""
+	if not settings.last_scheduled_run_at:
 		return True
-	return time_diff_in_seconds(now_datetime(), settings.last_run_at) >= interval_minutes * 60
+	now = now or now_datetime()
+	last_fire = croniter(_sync_cron(settings), now).get_prev(datetime)
+	return get_datetime(settings.last_scheduled_run_at) < last_fire
 
 
-def scheduled_sync(manual=False, settings_name=None):
+def scheduled_sync(manual=False, settings_name=None, scheduled=False):
 	"""Background scheduler tick (hooks.py, manual=False): runs every
 	enabled hospital whose own Sync Frequency says it's time, one
 	independently of the next — one hospital's failure doesn't block
@@ -993,10 +1095,19 @@ def scheduled_sync(manual=False, settings_name=None):
 	else:
 		candidates = _active_settings()
 
+	if not manual and not scheduled:
+		# Only Run Now (manual) and run_scheduled_sync (scheduled) start a
+		# sync. A leftover call from the old every-15-minutes hooks.py job,
+		# firing during a deploy before migrate removes it, does nothing.
+		return None
+
 	summaries = []
 	for settings in candidates:
-		if not manual and not _should_run_now(settings):
-			continue
+		if not manual:
+			if not _is_due(settings):
+				continue
+			settings.db_set("last_scheduled_run_at", now_datetime())
+			frappe.db.commit()  # nosemgrep
 		summaries.append(f"<b>{settings.hospital_name}</b><br>{_run_sync_for(settings)}")
 
 	if not summaries:

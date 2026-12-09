@@ -14,27 +14,6 @@ ALLOWED_DOCTYPES = {
 }
 
 
-def _source_org():
-	"""Organization identity comes from WHO is authenticated (the API
-	user tied to their key+secret), never from anything in the request
-	body — so one organization can never claim to be another just by
-	putting a different name in the payload."""
-	org = frappe.db.get_value("Sync Partner Organization", {"api_user": frappe.session.user})
-	if not org:
-		frappe.throw("This API user is not registered as a Sync Partner Organization.")
-	if frappe.db.get_value("Sync Partner Organization", org, "sync_mode") == "Fetch":
-		# Central collects this organization's data itself, so a push
-		# from their site is refused — the same records never arrive
-		# both ways.
-		frappe.throw(
-			frappe._(
-				"Central now collects this organization's data. On your site, set 'How Data "
-				"Reaches Central' in Org Sync Settings to 'Central Fetches From This Site'."
-			)
-		)
-	return org
-
-
 def _normalize_master_name(value):
 	# Loose comparison form (lowercase, punctuation/spacing collapsed) used to catch near-duplicate names.
 	value = value.lower().strip()
@@ -97,7 +76,7 @@ def _get_or_create_link(doctype, value, filters=None, source_org=None):
 	can introduce a state/district/hospital name central has never seen
 	before — so a missing Link target here isn't an error, it just means
 	this is the first time this particular value has arrived. Creates it
-	as a bare master record (named exactly as pushed) rather than
+	as a bare master record (named exactly as received) rather than
 	rejecting the whole record."""
 	if not value:
 		return value
@@ -330,25 +309,9 @@ def _upsert(doctype, source_org, source_name, data, natural_key_filters=None):
 	return doc.name
 
 
-@frappe.whitelist(methods=["POST"])
-def receive_record(
-	doctype: str,
-	source_name: str,
-	data: str | dict,
-	files: str | dict | None = None,
-	source_prid: str | None = None,
-) -> dict:
-	# The main endpoint every organization's scheduled push calls — resolves links, finds/creates the record, attaches its files.
-	if doctype not in ALLOWED_DOCTYPES:
-		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
-	return save_record(_source_org(), doctype, source_name, data, files, source_prid)
-
-
 def save_record(source_org, doctype, source_name, data, files=None, source_prid=None):
-	"""Saves one record on central for source_org. Shared by both ways data
-	arrives: a partner pushing it (receive_record) and central fetching it
-	from the partner (sync_partner_organization.fetch_partner) — so both
-	save it exactly the same way."""
+	"""Saves one record on central for source_org, as collected from the
+	partner by sync_partner_organization.fetch_partner."""
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
 	data = frappe.parse_json(data) if isinstance(data, str) else dict(data or {})
@@ -471,25 +434,13 @@ DELETED_AMOUNT_FIELDS = {
 }
 
 
-@frappe.whitelist(methods=["POST"])
-def delete_record(doctype: str, source_name: str, deleted_by: str | None = None):
-	"""The other half of keeping central in sync with deletions — a record
-	removed on the organization's own site after it already reached central
-	would otherwise leave a stale copy here forever, since this sync only
-	ever pushed new/changed data and had no way to express "this is gone
-	now". Matched the same way every update is: by (source_org,
-	source_name), never by central's own name for it. Finding nothing to
-	delete is not an error — it just means central never had a copy, or
-	already removed it on an earlier attempt; either way the organization's
-	own record is gone, which is the actual goal."""
-	if doctype not in ALLOWED_DOCTYPES:
-		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
-	return remove_record(_source_org(), doctype, source_name, deleted_by)
-
-
 def remove_record(source_org, doctype, source_name, deleted_by=None):
-	"""Removes central's copy of one record for source_org. Shared by the
-	push (delete_record) and the fetch, same as save_record."""
+	"""Removes central's copy of one record for source_org — a record
+	deleted on the organization's own site after it reached central would
+	otherwise leave a stale copy here forever. Matched by (source_org,
+	source_name), never by central's own name for it. Finding nothing to
+	delete is not an error: central never had a copy, or already removed
+	it on an earlier run."""
 	if doctype not in ALLOWED_DOCTYPES:
 		return {"ok": False, "error": f"'{doctype}' is not synced to central."}
 	name = frappe.db.get_value(doctype, {"source_org": source_org, "source_name": source_name})
@@ -527,21 +478,10 @@ def remove_record(source_org, doctype, source_name, deleted_by=None):
 	return {"ok": True, "deleted": bool(name)}
 
 
-@frappe.whitelist(methods=["POST"])
-def report_sync_status(summaries: str | list, details: str | list | None = None) -> dict:
-	"""Central only ever sees what's actually ARRIVED — it has no way to
-	know how much an organization's own site holds in total, or why
-	anything still sitting there hasn't come across yet. This is the other
-	half: each organization's own site calls this after every sync run with
-	its own counts and the reasons behind anything pending/failed, so
-	central can show it without ever touching that site directly. A
-	snapshot, not live — only as fresh as the organization's last run."""
-	return save_status_report(_source_org(), summaries, details)
-
-
 def save_status_report(source_org, summaries, details=None):
-	"""Stores one partner's own counts and pending/failed reasons. Shared by
-	the push (report_sync_status) and the fetch, same as save_record."""
+	"""Stores one partner's own counts and pending/failed reasons, collected
+	by central on each fetch — central otherwise only sees what has arrived,
+	not what is still waiting on the organization's site or why."""
 	summaries = frappe.parse_json(summaries) if isinstance(summaries, str) else (summaries or [])
 	details = frappe.parse_json(details) if isinstance(details, str) else (details or [])
 

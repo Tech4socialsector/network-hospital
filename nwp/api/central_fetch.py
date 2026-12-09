@@ -1,12 +1,11 @@
 """Endpoints on an organization's own site that the central site calls to
-collect this organization's data (the "fetch" way, instead of this site
-pushing it).
+collect this organization's data. This is the only way data reaches
+central: an organization site never sends anything on its own.
 
 Only the one user named in Org Sync Settings ("User Central Collects
-With") may call them, and only while sync is enabled and set to "Central
-Fetches From This Site". They return exactly what the push would have
-sent: the same records, the same shared fields, the same files — built by
-the same code in org_sync_settings.py. Nothing here changes this site's
+With") may call them, and only while sync is enabled. They return the
+shared fields and files of each record, built by the code in
+org_sync_settings.py. Nothing here changes this site's
 data except the "sent to central" markers, which central confirms back
 after it has saved each record.
 """
@@ -23,7 +22,6 @@ from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
 	_log_run,
 	_validate_files,
 	build_payload,
-	is_fetch_mode,
 	shared_fields,
 )
 
@@ -35,14 +33,6 @@ def _settings_for_caller():
 	settings = frappe.get_single("Org Sync Settings")
 	if not settings.enable_sync:
 		frappe.throw(frappe._("Sync to central is switched off on this site."), frappe.PermissionError)
-	if not is_fetch_mode(settings):
-		frappe.throw(
-			frappe._(
-				"This site is set to push its data to central, not for central to collect it. "
-				"Change 'How Data Reaches Central' in Org Sync Settings on this site first."
-			),
-			frappe.PermissionError,
-		)
 	if not settings.central_fetch_user or frappe.session.user != settings.central_fetch_user:
 		frappe.throw(
 			frappe._("This API key does not belong to the user set to collect data for central."),
@@ -64,10 +54,9 @@ def check_access() -> dict:
 
 
 def _pending_names(doctype, after, limit):
-	"""The records due to go to central, in name order after `after` — the
-	same choice the push makes (push_approved_records): only Approved
-	claims, the registrations those claims need, and every unsent budget
-	and disbursement."""
+	"""The records due to go to central, in name order after `after`: only
+	Approved claims, the registrations those claims need, and every unsent
+	budget and disbursement."""
 	if doctype == "Patient Registration":
 		prids = frappe.get_all(
 			"Patient Claim Form",
@@ -100,9 +89,8 @@ def _pending_names(doctype, after, limit):
 def get_pending(doctype: str, after: str | None = None, limit: int = 100) -> dict:
 	"""One batch of records still to reach central, with only the shared
 	fields. A claim whose attachment is broken comes back with its error
-	instead of its data, exactly as the push refuses to send it. A claim
-	whose registration failed to reach central is left out for this run,
-	the same as the push skips it."""
+	instead of its data, so it is never sent half-broken. A claim whose
+	registration failed to reach central is left out for this run."""
 	settings = _settings_for_caller()
 	_check_doctype(doctype)
 	limit = max(1, min(cint(limit) or 100, MAX_BATCH))
@@ -162,11 +150,10 @@ def get_file(doctype: str, name: str, fieldname: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def confirm(doctype: str, results: str | list) -> dict:
-	"""Central reports back what it saved. A saved record is marked sent,
-	exactly as after a successful push — unless it was edited here after
-	central collected it, in which case it stays waiting so the edit goes
-	on the next run. A failed record keeps central's reason, shown on this
-	site the same as a failed push."""
+	"""Central reports back what it saved. A saved record is marked sent —
+	unless it was edited here after central collected it, in which case it
+	stays waiting so the edit goes on the next run. A failed record keeps
+	central's reason, shown on this site."""
 	_settings_for_caller()
 	_check_doctype(doctype)
 	results = frappe.parse_json(results) if isinstance(results, str) else (results or [])
@@ -237,8 +224,8 @@ def confirm_deletions(results: str | list) -> dict:
 
 @frappe.whitelist(methods=["GET"])
 def get_status_report() -> dict:
-	"""This site's own counts and pending/failed reasons, the same report
-	the push sends after every run (capped at MAX_STATUS_DETAIL_ROWS rows)."""
+	"""This site's own counts and pending/failed reasons (capped at
+	MAX_STATUS_DETAIL_ROWS rows)."""
 	_settings_for_caller()
 	summaries, details = _collect_status_report()
 	return {"summaries": summaries, "details": details, "max_rows": MAX_STATUS_DETAIL_ROWS}
@@ -247,7 +234,7 @@ def get_status_report() -> dict:
 @frappe.whitelist(methods=["POST"])
 def record_run(result: str | dict) -> dict:
 	"""Central tells this site how its collection went, so Org Sync
-	Settings and the run history here show it like a push run."""
+	Settings and the run history here show it."""
 	settings = _settings_for_caller()
 	result = frappe.parse_json(result) if isinstance(result, str) else (result or {})
 	full = {
@@ -261,7 +248,6 @@ def record_run(result: str | dict) -> dict:
 	}
 	now = now_datetime()
 	settings.db_set("last_run_at", now)
-	settings.db_set("last_scheduled_run_at", now)
 	settings.db_set(
 		"last_run_status", "Collected by central — " + str(result.get("short_summary") or "")[:1000]
 	)
