@@ -461,24 +461,3 @@ def test_connection(partner: str) -> str:
 	return frappe._("Connected to {0}. The key works and the site is set for central to collect.").format(
 		doc.partner_url
 	)
-
-
-@frappe.whitelist(methods=["GET"])
-def get_connections() -> list:
-	"""For Central Sync Status: how each organization's data reaches central."""
-	frappe.only_for("System Manager")
-	return frappe.get_all(
-		"Sync Partner Organization",
-		fields=[
-			"name",
-			"partner_url",
-			"fetch_frequency",
-			"fetch_interval_minutes",
-			"fetch_time",
-			"last_fetch_at",
-			"last_fetch_status",
-			"last_successful_fetch_at",
-			"last_fetch_error",
-		],
-		order_by="name asc",
-	)

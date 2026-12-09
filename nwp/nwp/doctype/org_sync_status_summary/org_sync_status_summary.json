@@ -13,7 +13,8 @@
   "sent",
   "pending",
   "failed",
-  "reported_at"
+  "reported_at",
+  "amounts"
  ],
  "fields": [
   {
@@ -77,11 +78,18 @@
    "fieldtype": "Datetime",
    "label": "Reported At",
    "read_only": 1
+  },
+  {
+   "description": "Rupee amounts the organization's site reported, per status (sent / pending / failed / total). Claims: approved only, same as the hospital's own dashboard.",
+   "fieldname": "amounts",
+   "fieldtype": "JSON",
+   "label": "Amounts",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-26 00:00:00.000000",
+ "modified": "2026-12-10 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Org Sync Status Summary",

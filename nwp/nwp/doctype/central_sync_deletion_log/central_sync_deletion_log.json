@@ -13,7 +13,8 @@
   "deleted_by",
   "deleted_bill_amount",
   "deleted_amount",
-  "amounts_recorded"
+  "amounts_recorded",
+  "deleted_amounts"
  ],
  "fields": [
   {
@@ -84,11 +85,18 @@
    "fieldtype": "Check",
    "label": "Amounts Recorded",
    "read_only": 1
+  },
+  {
+   "description": "The full money split of the deleted record (hospital, additional, NWP, other donor, patient; or budget / disbursed amount).",
+   "fieldname": "deleted_amounts",
+   "fieldtype": "JSON",
+   "label": "Deleted Amounts",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 00:40:00.000000",
+ "modified": "2026-12-10 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Central Sync Deletion Log",

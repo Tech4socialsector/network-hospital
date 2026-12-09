@@ -1,6 +1,6 @@
 import frappe
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import cint, flt, now_datetime
 
 # Central aggregates every organization's claims into one table — these
 # checks only make sense run there, never on an organization's own site
@@ -488,3 +488,119 @@ def get_organizations():
 		pluck="organization",
 		order_by="organization asc",
 	)
+
+
+# How the patient list can be ordered: a fixed list, never a column name
+# taken from the request.
+PATIENT_SORTS = {
+	"claims": "claims DESC, nwp DESC, bill DESC",
+	"nwp": "nwp DESC, claims DESC",
+	"bill": "bill DESC, claims DESC",
+}
+MAX_PATIENT_ROWS = 500
+
+
+@frappe.whitelist(methods=["GET"])
+def get_patients(
+	organization: str | None = None,
+	hospital: str | None = None,
+	from_date: str | None = None,
+	to_date: str | None = None,
+	sort: str = "claims",
+	source_org: str | None = None,
+	search: str | None = None,
+	start: int = 0,
+	page_length: int = MAX_PATIENT_ROWS,
+	with_amount: int = 0,
+) -> dict:
+	"""One row per patient (Patient ID at one hospital — the ID is each
+	hospital's own numbering, so the same ID at two hospitals is two
+	people): how many claims, how much was billed and how much NWP pays.
+	Ordered by most claims, highest NWP share or highest bill, so whoever
+	reviews sees the patients worth a closer look first. Visit dates
+	filter which claims are counted."""
+	frappe.has_permission("Patient Claim Form", "read", throw=True)
+	if not _is_central_site():
+		return {}
+	order_by = PATIENT_SORTS.get(sort)
+	if not order_by:
+		frappe.throw(frappe._("Unknown sort."))
+
+	conditions = ["IFNULL(patient_id, '') != ''", "IFNULL(organization_copy, '') != ''"]
+	# One page at a time; "start" walks through every patient.
+	values = {
+		"start": max(cint(start), 0),
+		"limit": min(max(cint(page_length), 1), MAX_PATIENT_ROWS),
+		"too_many": TOO_MANY_SUBSIDIES_THRESHOLD,
+	}
+	if organization:
+		conditions.append("organization = %(organization)s")
+		values["organization"] = organization
+	if source_org:  # the partner the claims were collected from
+		conditions.append("source_org = %(source_org)s")
+		values["source_org"] = source_org
+	if search and search.strip():  # part of the patient's name or ID
+		conditions.append("(patient_id LIKE %(search)s OR name1 LIKE %(search)s)")
+		term = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+		values["search"] = f"%{term}%"
+	if hospital:
+		conditions.append("organization_copy = %(hospital)s")
+		values["hospital"] = hospital
+	if from_date:
+		conditions.append("date_of_visit >= %(from_date)s")
+		values["from_date"] = frappe.utils.getdate(from_date)
+	if to_date:
+		conditions.append("date_of_visit <= %(to_date)s")
+		values["to_date"] = frappe.utils.getdate(to_date)
+	where = " AND ".join(conditions)
+	# with_amount: "highest bill" / "highest NWP" list only the patients
+	# who have that amount at all.
+	having = ""
+	if cint(with_amount) and sort in ("bill", "nwp"):
+		having = f"HAVING {sort} > 0"
+
+	grouped = f"""
+		SELECT organization_copy AS hospital, patient_id,
+		       MAX(organization) AS organization, MAX(name1) AS patient_name,
+		       MAX(gender) AS gender, MAX(age) AS age,
+		       COUNT(*) AS claims,
+		       SUM(approval_status = 'Approved') AS approved,
+		       SUM(approval_status = 'Rejected') AS rejected,
+		       SUM(IFNULL(approval_status, '') NOT IN ('Approved', 'Rejected')) AS pending,
+		       COUNT(DISTINCT date_of_visit) AS visit_days,
+		       SUM(IFNULL(total_actual_final_bill_in_rs, 0)) AS bill,
+		       SUM(IFNULL(apf_contribution, 0)) AS nwp,
+		       MIN(date_of_visit) AS first_visit, MAX(date_of_visit) AS last_visit
+		FROM `tabPatient Claim Form`
+		WHERE {where}
+		GROUP BY organization_copy, patient_id
+		{having}
+	"""
+	rows = frappe.db.sql(  # nosemgrep: where/order_by are built only from fixed strings above
+		f"{grouped} ORDER BY {order_by}, hospital ASC, patient_id ASC LIMIT %(start)s, %(limit)s",
+		values,
+		as_dict=True,
+	)
+	totals = frappe.db.sql(  # nosemgrep: same fixed strings as above
+		f"""
+		SELECT COUNT(*) AS patients,
+		       SUM(approved > %(too_many)s) AS many_claims,
+		       SUM(bill > 0) AS bill_patients, SUM(nwp > 0) AS nwp_patients,
+		       SUM(claims) AS claims, SUM(nwp) AS nwp, SUM(bill) AS bill
+		FROM ({grouped}) AS per_patient
+		""",
+		values,
+		as_dict=True,
+	)[0]
+	return {
+		"rows": rows,
+		"patients": cint(totals.patients),
+		"many_claims": cint(totals.many_claims),
+		"bill_patients": cint(totals.bill_patients),
+		"nwp_patients": cint(totals.nwp_patients),
+		"claims": cint(totals.claims),
+		"nwp": flt(totals.nwp),
+		"bill": flt(totals.bill),
+		"too_many": TOO_MANY_SUBSIDIES_THRESHOLD,
+		"max_rows": MAX_PATIENT_ROWS,
+	}

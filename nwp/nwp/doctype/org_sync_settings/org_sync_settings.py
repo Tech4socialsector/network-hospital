@@ -1,6 +1,6 @@
 import frappe
 from frappe.model.document import Document
-from frappe.utils import cint, get_time, now_datetime
+from frappe.utils import cint, flt, get_time, now_datetime
 
 # The central site collects this site's records itself (nwp.api.central_fetch),
 # signed in as the "User Central Collects With" chosen in these settings.
@@ -100,6 +100,68 @@ STATUS_DOCTYPES = [
 # failed rows travel per doctype; the summary counts (sent via the same
 # report) already carry the true totals regardless of this cap.
 MAX_STATUS_DETAIL_ROWS = 300
+
+
+# Money on each synced doctype, added up the same way as the hospital's
+# own APF Hospital Programme Dashboard: approved claims only; the default
+# hospital share and NWP only on claims NWP supports, other donors only on
+# claims it does not. Total bill is the sum of these parts (the page adds
+# it). Fixed SQL expressions only — never built from user input.
+AMOUNT_SQL = {
+	"Patient Claim Form": {
+		"hospital": "CASE WHEN does_it_require_apf_contribution = 'Yes' "
+		"THEN IFNULL(existing_hospital_contribution, 0) ELSE 0 END",
+		"additional": "IFNULL(additional_hospital_contribution, 0)",
+		"nwp": "CASE WHEN does_it_require_apf_contribution = 'Yes' THEN IFNULL(apf_contribution, 0) ELSE 0 END",
+		"donor": "CASE WHEN does_it_require_apf_contribution = 'No' "
+		"THEN IFNULL(other_donor_contribution, 0) ELSE 0 END",
+		"patient": "IFNULL(patient_contribution_yes, 0)",
+	},
+	"Network Hospital Budget": {"approved": "IFNULL(total_budget, 0)"},
+	"Budget Disbursement": {"disbursed": "IFNULL(disbursed_amount, 0)"},
+}
+AMOUNT_WHERE = {"Patient Claim Form": "approval_status = 'Approved'"}
+AMOUNT_BUCKETS = ("sent", "pending", "failed")
+
+
+def amount_report(doctype):
+	"""This site's money on one doctype, split the same way as the counts:
+	sent to central, waiting, failed, and the total of all three."""
+	exprs = AMOUNT_SQL.get(doctype)
+	if not exprs:
+		return None
+	sums = ", ".join(f"SUM({sql}) AS `{key}`" for key, sql in exprs.items())
+	rows = frappe.db.sql(  # nosemgrep: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+		f"""
+		SELECT CASE WHEN pushed_to_central = 1 THEN 'sent'
+		            WHEN IFNULL(central_push_error, '') != '' THEN 'failed'
+		            ELSE 'pending' END AS bucket, {sums}
+		FROM `tab{doctype}`
+		WHERE {AMOUNT_WHERE.get(doctype, "1 = 1")}
+		GROUP BY bucket
+		""",
+		as_dict=True,
+	)
+	out = {bucket: dict.fromkeys(exprs, 0.0) for bucket in AMOUNT_BUCKETS}
+	for row in rows:
+		out[row.bucket] = {key: flt(row.get(key)) for key in exprs}
+	out["total"] = {key: sum(out[b][key] for b in AMOUNT_BUCKETS) for key in exprs}
+	return out
+
+
+def record_amounts(doctype, name):
+	"""The same money split for one record (used when central deletes its
+	copy, so the amounts deleted stay known)."""
+	exprs = AMOUNT_SQL.get(doctype)
+	if not exprs:
+		return None
+	sums = ", ".join(f"IFNULL(SUM({sql}), 0) AS `{key}`" for key, sql in exprs.items())
+	row = frappe.db.sql(  # nosemgrep: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+		f"SELECT {sums} FROM `tab{doctype}` WHERE name = %s AND {AMOUNT_WHERE.get(doctype, '1 = 1')}",
+		(name,),
+		as_dict=True,
+	)
+	return {key: flt((row[0] if row else {}).get(key)) for key in exprs}
 
 
 DAILY_FREQUENCY = "Daily At A Specific Time"
@@ -331,7 +393,14 @@ def _collect_status_report():
 		failed = frappe.db.count(doctype, {"pushed_to_central": 0, "central_push_error": ["is", "set"]})
 		pending = total - sent - failed
 		summaries.append(
-			{"reference_doctype": doctype, "total": total, "sent": sent, "pending": pending, "failed": failed}
+			{
+				"reference_doctype": doctype,
+				"total": total,
+				"sent": sent,
+				"pending": pending,
+				"failed": failed,
+				"amounts": amount_report(doctype),
+			}
 		)
 
 		fields = ["name", "central_push_error"]
