@@ -236,56 +236,6 @@ def fetch_bahmni_patients(url, token, settings, patient_ids):
 	return patients
 
 
-@frappe.whitelist(methods=["POST"])
-def preview_bahmni_patient_details(settings_name: str, patient_id: str):
-	"""Read-only — runs this hospital's Patient Details Query for one
-	patient ID through its Metabase. Writes nothing."""
-	frappe.only_for("System Manager")
-	settings = frappe.get_doc("HMIS Sync Settings", settings_name)
-	if not (settings.patient_details_query or "").strip():
-		frappe.throw(_("Patient Details Query is not set (Queries tab)."))
-	patient_id = (patient_id or "").strip()
-	if not _SAFE_PATIENT_ID.match(patient_id):
-		frappe.throw(_("Please enter a valid Patient ID."))
-	url, token = _metabase_login(settings)
-	try:
-		row = fetch_bahmni_patients(url, token, settings, [patient_id]).get(patient_id)
-	finally:
-		_metabase_logout(url, token)
-	return row or {"message": f"Patient {patient_id} not found in Bahmni."}
-
-
-@frappe.whitelist()
-def preview_bahmni_patient_visits(settings_name: str):
-	"""Read-only — runs this hospital's own patient+visit query with
-	LIMIT 1 through its Metabase so the actual column values can be
-	checked. Writes nothing."""
-	frappe.only_for("System Manager")
-	settings = frappe.get_doc("HMIS Sync Settings", settings_name)
-	url, token = _metabase_login(settings)
-	try:
-		db_id = _get_db_id(url, token, settings.patient_visit_database)
-		rows = _native_query(url, token, db_id, _bahmni_patient_visit_query(settings), limit=1)
-	finally:
-		_metabase_logout(url, token)
-	return rows[0] if rows else {"message": "No visits found to preview."}
-
-
-@frappe.whitelist()
-def preview_odoo_invoices(settings_name: str):
-	"""Read-only — runs this hospital's own invoice query with LIMIT 1
-	through its Metabase. Writes nothing."""
-	frappe.only_for("System Manager")
-	settings = frappe.get_doc("HMIS Sync Settings", settings_name)
-	url, token = _metabase_login(settings)
-	try:
-		db_id = _get_db_id(url, token, settings.invoice_database)
-		rows = _native_query(url, token, db_id, _odoo_invoice_query(settings), limit=1)
-	finally:
-		_metabase_logout(url, token)
-	return rows[0] if rows else {"message": "No invoices found to preview."}
-
-
 def _sanitize_for_doctype(doctype, row):
 	"""Frappe's Int/Float/Check columns are created NOT NULL DEFAULT 0 —
 	writing Python None into one (a source value that was genuinely NULL,
