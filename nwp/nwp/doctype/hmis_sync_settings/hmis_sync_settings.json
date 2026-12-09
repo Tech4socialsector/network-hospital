@@ -17,6 +17,7 @@
   "column_break_general",
   "last_run_at",
   "last_run_status",
+  "last_scheduled_run_at",
   "tab_metabase",
   "metabase_url",
   "metabase_email",
@@ -117,6 +118,15 @@
    "fieldtype": "Small Text",
    "label": "Last Run Status",
    "read_only": 1
+  },
+  {
+   "fieldname": "last_scheduled_run_at",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Last Scheduled Run At",
+   "no_copy": 1,
+   "read_only": 1,
+   "description": "When the automatic (scheduled) sync last started. Run Now does not change it, so a manual run never stops the next scheduled one."
   },
   {
    "fieldname": "tab_metabase",
@@ -292,7 +302,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 22:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "HMIS Sync Settings",

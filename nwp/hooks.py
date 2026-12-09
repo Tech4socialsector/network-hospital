@@ -83,9 +83,12 @@ app_include_js = "/assets/nwp/js/workspace_nav_fix.js"
 # before_install = "nwp.install.before_install"
 after_install = "nwp.install.after_install"
 
-# Recreates the Org Sync scheduled job from Org Sync Settings after every
-# migrate (deploy), in case it was removed.
-after_migrate = "nwp.nwp.doctype.org_sync_settings.org_sync_settings.sync_scheduled_job"
+# Recreates the HMIS Sync and central fetch scheduled jobs from their settings
+# after every migrate (deploy), in case they were removed.
+after_migrate = [
+	"nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.sync_scheduled_jobs",
+	"nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.sync_scheduled_jobs",
+]
 
 # Uninstallation
 # ------------
@@ -154,25 +157,14 @@ doc_events = {
 # ---------------
 
 scheduler_events = {
-	# The Org Sync push itself is not listed here — it runs as its own
-	# scheduled job at the exact time set in Org Sync Settings. This only
-	# checks that job still exists (and matches the settings) every hour.
+	# The HMIS sync and the central fetch are not listed here — each runs as
+	# its own scheduled job at the exact time set in its settings. These only
+	# check those jobs still exist (and match the settings) every hour.
 	"hourly": [
-		"nwp.nwp.doctype.org_sync_settings.org_sync_settings.sync_scheduled_job",
+		"nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.sync_scheduled_jobs",
+		"nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.sync_scheduled_jobs",
 	],
 	"cron": {
-		# Runs every 15 minutes; checks its own "Enable" switch and no-ops
-		# if it's off, so safe to leave registered even on an install that
-		# doesn't use HMIS sync.
-		"*/15 * * * *": [
-			"nwp.nwp.doctype.hmis_sync_settings.hmis_sync_settings.scheduled_sync",
-		],
-		# Central collecting data from organizations set to "Fetch" (Sync
-		# Partner Organization). Starts each one's run when its own time
-		# comes; nothing to do on a site with no such organization.
-		"*/5 * * * *": [
-			"nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.scheduled_fetch",
-		],
 		# Claim quality/fraud checks only make sense once every organization's
 		# claims have landed in one place — central-only, a no-op anywhere
 		# else (see _is_central_site in claim_quality_flag.py).

@@ -110,16 +110,9 @@ def get_page_context():
 	return {
 		# Singles come back as strings ("0"/"1"), so cint, never bool().
 		"is_central": bool(cint(values.get("is_central_site"))),
-		# Plain facts for the page's status banner — never the URL or keys
-		# themselves, only whether a URL has been filled in.
-		"sync_enabled": bool(cint(values.get("enable_sync"))),
-		"sync_frequency": values.get("sync_frequency") or "",
-		"sync_time": str(values.get("sync_time") or "")[:5],
-		"has_central_url": bool((values.get("central_url") or "").strip()),
-		"poll_interval_minutes": cint(values.get("poll_interval_minutes")),
 		# Central collects this site's data on central's own schedule, so
-		# this site's push schedule above doesn't apply.
-		"fetch_mode": values.get("sync_mode") == "Central Fetches From This Site",
+		# the only fact for the page's status banner is whether it's allowed.
+		"sync_enabled": bool(cint(values.get("enable_sync"))),
 	}
 
 

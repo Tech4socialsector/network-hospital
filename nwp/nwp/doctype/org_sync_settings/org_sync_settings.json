@@ -7,14 +7,9 @@
  "field_order": [
   "is_central_site",
   "enable_sync",
-  "sync_mode",
-  "sync_frequency",
-  "poll_interval_minutes",
-  "sync_time",
   "column_break_general",
   "last_run_at",
   "last_run_status",
-  "last_scheduled_run_at",
   "alert_email",
   "failure_alert_threshold",
   "tab_sharing",
@@ -24,15 +19,12 @@
   "claim_sharing_heading",
   "excluded_claim_fields",
   "tab_central",
-  "central_url",
-  "api_key",
-  "api_secret",
   "central_fetch_user"
  ],
  "fields": [
   {
    "default": "0",
-   "description": "Tick this only on the one central site that receives data from every partner organization. It changes what the Central Sync Status page shows — the central site sees data received by organization, not an outbound push status (central never pushes anywhere).",
+   "description": "Tick this only on the one central site that collects data from every partner organization. It changes what the Central Sync Status page shows: the central site sees data collected by organization.",
    "fieldname": "is_central_site",
    "fieldtype": "Check",
    "label": "This Is The Central Site"
@@ -42,37 +34,6 @@
    "fieldname": "enable_sync",
    "fieldtype": "Check",
    "label": "Enable Sync To Central"
-  },
-  {
-   "default": "Push To Central",
-   "depends_on": "eval:!doc.is_central_site",
-   "description": "Push To Central: this site sends its data to central on its own schedule. Central Fetches From This Site: the central site collects the data on its schedule, and this site sends nothing by itself. Only switch to fetch once central has this organization set to Fetch.",
-   "fieldname": "sync_mode",
-   "fieldtype": "Select",
-   "label": "How Data Reaches Central",
-   "options": "Push To Central\nCentral Fetches From This Site"
-  },
-  {
-   "default": "Daily At A Specific Time",
-   "fieldname": "sync_frequency",
-   "fieldtype": "Select",
-   "label": "Sync Frequency",
-   "options": "Every N Minutes\nDaily At A Specific Time",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
-  },
-  {
-   "default": "60",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.sync_frequency==\"Every N Minutes\"",
-   "fieldname": "poll_interval_minutes",
-   "fieldtype": "Int",
-   "label": "Poll Interval (minutes)"
-  },
-  {
-   "default": "05:00:00",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.sync_frequency==\"Daily At A Specific Time\"",
-   "fieldname": "sync_time",
-   "fieldtype": "Time",
-   "label": "Sync Time"
   },
   {
    "fieldname": "column_break_general",
@@ -91,30 +52,21 @@
    "read_only": 1
   },
   {
-   "description": "When the automatic daily/interval schedule itself last actually fired — separate from Last Run At, which also updates on a manual Run Now click. Keeps a manual test run from making the scheduler think today's run is already done.",
-   "fieldname": "last_scheduled_run_at",
-   "fieldtype": "Datetime",
-   "hidden": 1,
-   "label": "Last Scheduled Run At",
-   "read_only": 1
-  },
-  {
-   "description": "If the sync keeps failing for this many runs in a row, send a one-time warning email here.",
+   "description": "On the central site: if collecting from an organization keeps failing for this many runs in a row, send a one-time warning email here.",
    "fieldname": "alert_email",
    "fieldtype": "Data",
    "label": "Alert Email On Repeated Failure",
-   "options": "Email",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
+   "options": "Email"
   },
   {
    "default": "3",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\" && doc.alert_email",
+   "depends_on": "eval:doc.alert_email",
    "fieldname": "failure_alert_threshold",
    "fieldtype": "Int",
    "label": "Failure Alert Threshold (Consecutive Runs)"
   },
   {
-   "description": "Tick any fields you do not want shared with the central site. Everything else in each list is still pushed on every sync; a few core fields (patient ID, organization, approval status) are always sent regardless, since central needs them to identify and link records correctly.",
+   "description": "Tick any fields you do not want shared with the central site. Everything else in each list is still sent to central; a few core fields (patient ID, organization, approval status) are always sent regardless, since central needs them to identify and link records correctly.",
    "fieldname": "tab_sharing",
    "fieldtype": "Section Break",
    "label": "Sharing Preferences"
@@ -153,26 +105,8 @@
    "label": "Central Site"
   },
   {
-   "fieldname": "central_url",
-   "fieldtype": "Data",
-   "label": "Central Site URL",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
-  },
-  {
-   "fieldname": "api_key",
-   "fieldtype": "Data",
-   "label": "API Key",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
-  },
-  {
-   "fieldname": "api_secret",
-   "fieldtype": "Password",
-   "label": "API Secret",
-   "depends_on": "eval:doc.sync_mode!=\"Central Fetches From This Site\""
-  },
-  {
-   "depends_on": "eval:doc.sync_mode==\"Central Fetches From This Site\"",
-   "mandatory_depends_on": "eval:doc.enable_sync && doc.sync_mode==\"Central Fetches From This Site\"",
+   "depends_on": "eval:!doc.is_central_site",
+   "mandatory_depends_on": "eval:doc.enable_sync && !doc.is_central_site",
    "description": "The user on THIS site whose API Key and Secret the central site uses to collect data. Only this user can collect, and only the fields you share above. Give it no roles: it needs none.",
    "fieldname": "central_fetch_user",
    "fieldtype": "Link",
@@ -183,7 +117,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Org Sync Settings",

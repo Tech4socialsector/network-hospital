@@ -7,7 +7,7 @@ frappe.ui.form.on("Sync Partner Organization", {
 		if (frm._on_fetch_done) frappe.realtime.off("org_sync_push_complete", frm._on_fetch_done);
 		frm._on_fetch_done = () => frm.reload_doc();
 		frappe.realtime.on("org_sync_push_complete", frm._on_fetch_done);
-		if (frm.is_new() || frm.doc.sync_mode !== "Fetch") return;
+		if (frm.is_new() || !frm.doc.partner_url) return;
 
 		frm.add_custom_button(__("Fetch Now"), () => {
 			frappe.call({

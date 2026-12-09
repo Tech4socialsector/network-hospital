@@ -6,8 +6,6 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "sync_mode",
-  "api_user",
   "section_fetch",
   "partner_url",
   "api_key",
@@ -27,52 +25,29 @@
  ],
  "fields": [
   {
-   "default": "Push",
-   "fieldname": "sync_mode",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "How Data Reaches Central",
-   "options": "Push\nFetch",
-   "description": "Push: the organization's site sends its data here. Fetch: this central site collects it from the organization's site on the schedule below. Switch the organization's own Org Sync Settings to 'Central Fetches From This Site' at the same time."
-  },
-  {
-   "description": "Push only: the API user (on this central site) whose API Key + Secret that organization's push job authenticates with. Organization identity for every incoming record comes from this link — never from a field in the pushed data itself.",
-   "fieldname": "api_user",
-   "fieldtype": "Link",
-   "label": "API User",
-   "options": "User",
-   "unique": 1,
-   "mandatory_depends_on": "eval:doc.sync_mode!=\"Fetch\"",
-   "depends_on": "eval:doc.sync_mode!=\"Fetch\""
-  },
-  {
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "section_fetch",
    "fieldtype": "Section Break",
    "label": "Organization's Site"
   },
   {
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
-   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "partner_url",
    "fieldtype": "Data",
    "label": "Organization Site URL",
-   "description": "For example https://their-hospital.m.frappe.cloud"
+   "description": "For example https://their-hospital.m.frappe.cloud",
+   "reqd": 1
   },
   {
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
-   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "api_key",
    "fieldtype": "Data",
    "label": "API Key",
-   "description": "Of the user the organization set as 'User Central Collects With' on their site."
+   "description": "Of the user the organization set as 'User Central Collects With' on their site.",
+   "reqd": 1
   },
   {
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
-   "mandatory_depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "api_secret",
    "fieldtype": "Password",
-   "label": "API Secret"
+   "label": "API Secret",
+   "reqd": 1
   },
   {
    "fieldname": "column_break_fetch",
@@ -80,7 +55,6 @@
   },
   {
    "default": "Daily At A Specific Time",
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "fetch_frequency",
    "fieldtype": "Select",
    "label": "Fetch Frequency",
@@ -88,20 +62,19 @@
   },
   {
    "default": "60",
-   "depends_on": "eval:doc.sync_mode==\"Fetch\" && doc.fetch_frequency==\"Every N Minutes\"",
+   "depends_on": "eval:doc.fetch_frequency==\"Every N Minutes\"",
    "fieldname": "fetch_interval_minutes",
    "fieldtype": "Int",
    "label": "Fetch Every (minutes)"
   },
   {
    "default": "05:00:00",
-   "depends_on": "eval:doc.sync_mode==\"Fetch\" && doc.fetch_frequency==\"Daily At A Specific Time\"",
+   "depends_on": "eval:doc.fetch_frequency==\"Daily At A Specific Time\"",
    "fieldname": "fetch_time",
    "fieldtype": "Time",
    "label": "Fetch Time"
   },
   {
-   "depends_on": "eval:doc.sync_mode==\"Fetch\"",
    "fieldname": "section_status",
    "fieldtype": "Section Break",
    "label": "Last Fetch"
@@ -153,7 +126,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "NWP",
  "name": "Sync Partner Organization",

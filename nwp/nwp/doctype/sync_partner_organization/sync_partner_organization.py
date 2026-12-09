@@ -1,26 +1,30 @@
-"""A partner organization known to the central site, and — for one set to
-"Fetch" — central collecting that organization's data from its own site.
+"""A partner organization known to the central site, whose data central
+collects from the organization's own site on a schedule.
 
 The fetch asks the organization's site (nwp.api.central_fetch) for the
-records due to come across, saves each one with exactly the same code a
-push uses (nwp.api.org_sync.save_record / remove_record /
-save_status_report), then tells the organization's site what was saved so
+records due to come across, saves each one (nwp.api.org_sync.save_record /
+remove_record / save_status_report), then tells the organization's site what was saved so
 it marks those records as sent. Anything that fails stays waiting on the
 organization's site and is collected again on the next run, so a site that
 was down simply catches up when it is back.
 """
 
-from datetime import timedelta
+from datetime import datetime
 
 import frappe
 import requests
+from croniter import croniter
 from frappe.model.document import Document
-from frappe.utils import cint, get_datetime, get_time, now_datetime
+from frappe.utils import cint, get_datetime, now_datetime
 
 from nwp.api.org_sync import remove_record, save_record, save_status_report
+from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
+	ALLOWED_INTERVAL_MINUTES,
+	daily_cron,
+	interval_cron,
+)
 
 PARTNER_METHOD = "nwp.api.central_fetch."
-FETCH_MODE = "Fetch"
 DAILY_FREQUENCY = "Daily At A Specific Time"
 BATCH_SIZE = 100
 # The order matters: a claim needs its registration on central first.
@@ -34,12 +38,24 @@ FETCH_ORDER = [
 
 class SyncPartnerOrganization(Document):
 	def validate(self):
-		if self.sync_mode == FETCH_MODE:
-			self.partner_url = (self.partner_url or "").strip().rstrip("/")
-			if self.partner_url and not self.partner_url.startswith(("http://", "https://")):
-				frappe.throw(frappe._("Organization Site URL must start with https:// (or http://)."))
-			if self.fetch_frequency != DAILY_FREQUENCY and cint(self.fetch_interval_minutes) < 15:
-				frappe.throw(frappe._("Fetch Every (minutes) must be at least 15."))
+		self.partner_url = (self.partner_url or "").strip().rstrip("/")
+		if self.partner_url and not self.partner_url.startswith(("http://", "https://")):
+			frappe.throw(frappe._("Organization Site URL must start with https:// (or http://)."))
+		if (
+			self.fetch_frequency != DAILY_FREQUENCY
+			and cint(self.fetch_interval_minutes) not in ALLOWED_INTERVAL_MINUTES
+		):
+			frappe.throw(
+				frappe._(
+					"Fetch Every (minutes) must be one of: {0}, so the fetch can repeat at exactly that interval."
+				).format(", ".join(str(m) for m in ALLOWED_INTERVAL_MINUTES))
+			)
+
+	def on_update(self):
+		sync_scheduled_jobs()
+
+	def on_trash(self):
+		sync_scheduled_jobs(exclude=self.name)
 
 
 class PartnerError(Exception):
@@ -157,7 +173,7 @@ def _fetch_deletions(partner_name, client, failures):
 
 def run_fetch(partner_name):
 	"""Collects everything due from one organization's site. Returns the
-	same counts a push run reports."""
+	counts recorded in Org Sync Log."""
 	partner = frappe.get_doc("Sync Partner Organization", partner_name)
 	client = PartnerClient(partner)
 	client.call("check_access")
@@ -186,7 +202,7 @@ def run_fetch(partner_name):
 def fetch_partner(partner_name, notify_user=None):
 	"""Background job: one fetch run for one organization, recorded on the
 	partner record, in Org Sync Log, and on the organization's own site."""
-	if frappe.db.get_value("Sync Partner Organization", partner_name, "sync_mode") != FETCH_MODE:
+	if not frappe.db.get_value("Sync Partner Organization", partner_name, "partner_url"):
 		return
 	started = now_datetime()
 	try:
@@ -309,29 +325,99 @@ def enqueue_fetch(partner_name, notify_user=None):
 	)
 
 
-def is_due(partner, now=None):
-	"""Whether a Fetch partner's scheduled run is due. Checked every 5
-	minutes, so a run starts within 5 minutes of its set time."""
-	now = now or now_datetime()
-	last = get_datetime(partner.last_scheduled_fetch_at) if partner.last_scheduled_fetch_at else None
+# The scheduled fetch runs as its own Scheduled Job Type(s), created from the
+# Fetch partners (see sync_scheduled_jobs): one job per distinct schedule,
+# firing at exactly the chosen time. Nothing polls every few minutes.
+SCHEDULED_JOB_METHOD = (
+	"nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.run_scheduled_fetch"
+)
+
+
+def _fetch_cron(partner):
 	if partner.fetch_frequency == DAILY_FREQUENCY:
-		t = get_time(partner.fetch_time or "05:00:00")
-		slot = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
-		return now >= slot and (not last or last < slot)
-	minutes = max(cint(partner.fetch_interval_minutes) or 60, 15)
-	# A minute's slack, so a 15-minute schedule checked every 5 minutes
-	# doesn't drift to 20.
-	return not last or now - last >= timedelta(minutes=minutes - 1)
+		return daily_cron(partner.fetch_time or "05:00:00")
+	return interval_cron(partner.fetch_interval_minutes)
 
 
-def scheduled_fetch():
-	"""Runs every 5 minutes on every site (hooks.py). Starts the fetch for
-	each organization set to Fetch whose time has come. Nothing to do on a
-	site with no such organization."""
+def _get_or_create_scheduler_event():
+	"""bench migrate deletes every Scheduled Job Type that isn't listed in
+	hooks.py unless it's linked to a Scheduler Event, so this link keeps
+	the jobs alive across deploys."""
+	name = frappe.db.get_value("Scheduler Event", {"method": SCHEDULED_JOB_METHOD})
+	if name:
+		return name
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Scheduler Event",
+				"scheduled_against": "Sync Partner Organization",
+				"method": SCHEDULED_JOB_METHOD,
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
+
+
+def sync_scheduled_jobs(exclude=None):
+	"""Keeps exactly one Scheduled Job Type per distinct schedule used by a
+	partner with a site URL, and removes the rest (none at all on a site
+	with no such partner). Safe to call any number of times. Runs on every partner
+	save or delete, after every migrate, and hourly as a self-check."""
+	wanted = {
+		_fetch_cron(p)
+		for p in frappe.get_all(
+			"Sync Partner Organization",
+			filters={"partner_url": ["is", "set"]},
+			fields=["name", "fetch_frequency", "fetch_interval_minutes", "fetch_time"],
+		)
+		if p.name != exclude
+	}
+	have = set()
+	for job in frappe.get_all(
+		"Scheduled Job Type",
+		filters={"method": SCHEDULED_JOB_METHOD},
+		fields=["name", "frequency", "cron_format"],
+	):
+		if job.frequency == "Cron" and job.cron_format in wanted and job.cron_format not in have:
+			have.add(job.cron_format)
+		else:
+			frappe.delete_doc("Scheduled Job Type", job.name, ignore_permissions=True)
+
+	missing = wanted - have
+	if not missing:
+		return
+	event = _get_or_create_scheduler_event()
+	for cron in sorted(missing):
+		frappe.get_doc(
+			{
+				"doctype": "Scheduled Job Type",
+				"method": SCHEDULED_JOB_METHOD,
+				"frequency": "Cron",
+				"cron_format": cron,
+				"scheduler_event": event,
+				"create_log": 1,
+			}
+		).insert(ignore_permissions=True)
+
+
+def is_due(partner, now=None):
+	"""Whether a partner's scheduled run is due: its own schedule has
+	fired since its last scheduled fetch. Fetch Now doesn't count."""
+	if not partner.last_scheduled_fetch_at:
+		return True
+	now = now or now_datetime()
+	last_fire = croniter(_fetch_cron(partner), now).get_prev(datetime)
+	return get_datetime(partner.last_scheduled_fetch_at) < last_fire
+
+
+def run_scheduled_fetch():
+	"""What the scheduled job calls, at exactly a partner's set time. Starts
+	the fetch for each partner whose own schedule has come."""
 	now = now_datetime()
 	partners = frappe.get_all(
 		"Sync Partner Organization",
-		filters={"sync_mode": FETCH_MODE},
+		filters={"partner_url": ["is", "set"]},
 		fields=["name", "fetch_frequency", "fetch_interval_minutes", "fetch_time", "last_scheduled_fetch_at"],
 	)
 	for p in partners:
@@ -339,17 +425,23 @@ def scheduled_fetch():
 			frappe.db.set_value(
 				"Sync Partner Organization", p.name, "last_scheduled_fetch_at", now, update_modified=False
 			)
-			# Saved before queueing, so the next 5-minute check never starts
-			# the same run twice.
+			# Saved before queueing, so a second job firing at the same
+			# moment never starts the same run twice.
 			frappe.db.commit()  # nosemgrep
 			enqueue_fetch(p.name)
+
+
+def scheduled_fetch():
+	"""Kept only so a leftover call from the old every-5-minutes hooks.py
+	entry, firing during a deploy before migrate removes it, does nothing."""
+	return None
 
 
 @frappe.whitelist(methods=["POST"])
 def fetch_now(partner: str) -> str:
 	frappe.only_for("System Manager")
-	if frappe.db.get_value("Sync Partner Organization", partner, "sync_mode") != FETCH_MODE:
-		frappe.throw(frappe._("{0} is set to Push — their site sends its own data.").format(partner))
+	if not frappe.db.get_value("Sync Partner Organization", partner, "partner_url"):
+		frappe.throw(frappe._("Fill in the Organization Site URL for {0} first.").format(partner))
 	job = enqueue_fetch(partner, notify_user=frappe.session.user)
 	if not job:
 		return frappe._("A fetch from {0} is already running — check back shortly.").format(partner)
@@ -360,8 +452,8 @@ def fetch_now(partner: str) -> str:
 def test_connection(partner: str) -> str:
 	frappe.only_for("System Manager")
 	doc = frappe.get_doc("Sync Partner Organization", partner)
-	if doc.sync_mode != FETCH_MODE:
-		frappe.throw(frappe._("Set How Data Reaches Central to Fetch first."))
+	if not doc.partner_url:
+		frappe.throw(frappe._("Fill in the Organization Site URL first."))
 	try:
 		PartnerClient(doc).call("check_access", timeout=20)
 	except PartnerError as e:
@@ -379,7 +471,6 @@ def get_connections() -> list:
 		"Sync Partner Organization",
 		fields=[
 			"name",
-			"sync_mode",
 			"partner_url",
 			"fetch_frequency",
 			"fetch_interval_minutes",

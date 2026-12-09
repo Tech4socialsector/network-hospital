@@ -328,51 +328,10 @@ class CentralSyncStatus {
 		frappe.set_route("Form", "Org Sync Settings");
 	}
 
-	is_daily() {
-		return this.ctx.sync_frequency === "Daily At A Specific Time" && !!this.ctx.sync_time;
-	}
-
-	// When the next automatic sync is due, as a moment (null if off/unknown).
-	next_sync(last) {
-		if (!this.ctx.sync_enabled || this.ctx.fetch_mode) return null;
-		if (this.is_daily()) {
-			const [h, m] = this.ctx.sync_time.split(":").map(Number);
-			const next = moment().hours(h).minutes(m).seconds(0);
-			return next.isAfter(moment()) ? next : next.add(1, "day");
-		}
-		const every = this.ctx.poll_interval_minutes;
-		if (!every) return null;
-		const next = last ? moment(String(last.run_at)).add(every, "minutes") : moment();
-		return next.isAfter(moment()) ? next : moment();
-	}
-
 	auto_sync_fact() {
-		const c = this.ctx;
-		if (!c.sync_enabled)
+		if (!this.ctx.sync_enabled)
 			return '<span class="css-text-warn">Automatic sync is off — records are not being sent</span>';
-		if (c.fetch_mode)
-			return "Automatic sync: <strong>on</strong> — the central site collects this site's data on its own schedule";
-		const when = this.is_daily()
-			? `daily at ${esc(c.sync_time)}`
-			: c.poll_interval_minutes
-			? `every ${esc(c.poll_interval_minutes)} minutes`
-			: esc((c.sync_frequency || "").toLowerCase());
-		return `Automatic sync: <strong>on</strong>${
-			when ? `, ${when}` : ""
-		}<span class="css-next-sync"></span>`;
-	}
-
-	render_next_sync(last) {
-		const next = this.next_sync(last);
-		this.$hero.find(".css-next-sync").text(
-			next
-				? ` · next run ${next.calendar(null, {
-						sameDay: "[today at] HH:mm",
-						nextDay: "[tomorrow at] HH:mm",
-						sameElse: "D MMM [at] HH:mm",
-				  })}`
-				: ""
-		);
+		return "Automatic sync: <strong>on</strong> — the central site collects this site's data on its own schedule";
 	}
 
 	skeleton(lines = 4) {
@@ -742,7 +701,6 @@ class CentralSyncStatus {
 		const ready = this.org_sum("ready");
 		const awaiting = this.org_sum("awaiting");
 		const last = this.recent_runs[0];
-		this.render_next_sync(last);
 		this.render_stats(this.$stats, [
 			{
 				key: "failed",
@@ -1245,7 +1203,7 @@ class CentralSyncStatus {
 			"How data reaches central",
 			"",
 			this.$tab_sync,
-			"Push: the organization's site sends its data. Fetch: central collects it on its own schedule."
+			"Central collects each organization's data from its site on the schedule below."
 		);
 		this.orgs = this.block("Partner organizations", "", this.$tab_sync);
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$tab_sync);
@@ -1344,13 +1302,13 @@ class CentralSyncStatus {
 		}
 		const when = (v) => (v ? esc(fmt_datetime(v)) : "—");
 		const schedule = (r) =>
-			r.sync_mode !== "Fetch"
-				? '<span class="css-muted">Set on their site</span>'
+			!r.partner_url
+				? '<span class="css-muted">Site URL not set</span>'
 				: r.fetch_frequency === "Daily At A Specific Time"
 				? `Daily at ${esc(hh_mm(r.fetch_time))}`
 				: `Every ${esc(r.fetch_interval_minutes)} minutes`;
 		const result = (r) => {
-			if (r.sync_mode !== "Fetch") return '<span class="css-muted">—</span>';
+			if (!r.partner_url) return '<span class="css-muted">—</span>';
 			if (r.last_fetch_error)
 				return `<span class="css-text-danger">${esc(r.last_fetch_error)}</span>`;
 			return esc(r.last_fetch_status || "Not fetched yet");
@@ -1358,13 +1316,12 @@ class CentralSyncStatus {
 		const row = (r) => `
 			<tr>
 				<td><a href="/app/sync-partner-organization/${encodeURIComponent(r.name)}">${esc(r.name)}</a></td>
-				<td>${esc(r.sync_mode || "Push")}</td>
 				<td>${schedule(r)}</td>
-				<td>${r.sync_mode === "Fetch" ? when(r.last_fetch_at) : "—"}</td>
-				<td>${r.sync_mode === "Fetch" ? when(r.last_successful_fetch_at) : "—"}</td>
+				<td>${when(r.last_fetch_at)}</td>
+				<td>${when(r.last_successful_fetch_at)}</td>
 				<td>${result(r)}</td>
 				<td class="css-r">${
-					r.sync_mode === "Fetch"
+					r.partner_url
 						? `<button type="button" class="btn btn-default btn-xs css-fetch-now" data-partner="${esc(
 								r.name
 						  )}">${__("Fetch now")}</button>`
@@ -1373,7 +1330,7 @@ class CentralSyncStatus {
 			</tr>`;
 		this.connections.$body.html(`
 			<table class="css-table">
-				<thead><tr><th>Organization</th><th>Way</th><th>Schedule</th><th>Last fetch</th><th>Last successful</th><th>Result</th><th></th></tr></thead>
+				<thead><tr><th>Organization</th><th>Schedule</th><th>Last fetch</th><th>Last successful</th><th>Result</th><th></th></tr></thead>
 				<tbody>${rows.map(row).join("")}</tbody>
 			</table>`);
 		this.connections.$body.find(".css-fetch-now").on("click", (e) => {
