@@ -3,7 +3,6 @@ frappe.pages["nwp-dashboard"].on_page_load = function (wrapper) {
 		parent: wrapper,
 		title: "APF Hospital Programme Dashboard",
 		single_column: true,
-		hide_sidebar: true,
 	});
 
 	// Inject styles (shared by both the main dashboard and the drill/claim

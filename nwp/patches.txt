@@ -11,3 +11,5 @@ nwp.patches.seed_org_sync_shareable_fields
 nwp.patches.backfill_organization_fields
 nwp.patches.remove_registrations_without_discount
 nwp.patches.remove_org_sync_push_job
+nwp.patches.remove_view_dashboard_dock
+nwp.patches.remove_claim_quality_checks_page

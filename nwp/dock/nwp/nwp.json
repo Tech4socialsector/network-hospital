@@ -1,0 +1,23 @@
+{
+ "app": "nwp",
+ "creation": "2026-12-10 17:01:12.947364",
+ "docstatus": 0,
+ "doctype": "Dock",
+ "idx": 0,
+ "items": [
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "hospital",
+   "link_to": "NWP",
+   "link_type": "Sidebar",
+   "title": "Network Hospital"
+  }
+ ],
+ "modified": "2026-12-10 17:01:12.947364",
+ "modified_by": "Administrator",
+ "name": "nwp",
+ "owner": "Administrator",
+ "standard": 1,
+ "user": ""
+}
