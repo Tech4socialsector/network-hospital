@@ -30,12 +30,12 @@ const css_patient_url = (org, at, patient_id, from) =>
 // A hospital's lists: patients, or claims (newest / highest bill / NWP only).
 const CSS_LISTS = {
 	patients: "Patients",
+	nwp_patients: "Patients under NWP",
 	claims: "Claims",
 	bill: "Claims",
 	nwp: "Claims",
 };
 const css_list_url = (org, list) => `${css_hospital_url(org)}&view=${encodeURIComponent(list)}`;
-const css_patients_url = (org) => css_list_url(org, "patients");
 const css_view = () => {
 	const params = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
 	return {
@@ -121,6 +121,14 @@ const QUALITY_CHECKS = [
 		question: "Claim approved but the invoice bill (final bill) is not uploaded",
 		icon: "alert",
 		tone: "danger",
+	},
+	{
+		key: "Missing Claim Details",
+		label: "Claim details missing",
+		question:
+			"Type of service, visit date, discharge date (in-patient), final diagnosis, why eligible or package and service is empty",
+		icon: "file",
+		tone: "warn",
 	},
 ];
 
@@ -1676,14 +1684,6 @@ class CentralSyncStatus {
 			const parts = CLAIM_PARTS.map(([key]) => val("Claim Form", key, col));
 			return parts.every((v) => v === null) ? null : parts.reduce((n, v) => n + (v || 0), 0);
 		};
-		const amount_of = (type) =>
-			type === "Claim Form"
-				? bill("after")
-				: type === "Budget"
-				? val("Budget", "approved", "after")
-				: type === "Disbursement"
-				? val("Disbursement", "disbursed", "after")
-				: null;
 		const attrs = (row, kind) =>
 			`data-doctype="${esc(row.reference_doctype)}" data-label="${esc(
 				row.type
@@ -1692,30 +1692,22 @@ class CentralSyncStatus {
 		// reported still shows, so nothing central holds goes missing here.
 		const rows = TYPE_LABELS.map((label) => {
 			const r = g.rows.find((x) => x.type === label);
-			const amount =
-				label === "Registration"
-					? '<span class="css-zero">—</span>'
-					: esc(money(amount_of(label)));
 			if (!r)
 				return `
 			<tr>
 				<td>${type_text(label)}<div class="css-org-reason">Not reported by the organization</div></td>
 				<td class="css-r css-zero">—</td><td class="css-r css-zero">—</td><td class="css-r css-zero">—</td>
 				<td class="css-r css-zero">—</td><td class="css-r css-zero">—</td><td class="css-r css-zero">—</td>
-				<td class="css-r css-money">${amount}</td>
 			</tr>`;
 			return `
 			<tr>
-				<td>${type_text(r.type)}${
-				r.reason ? `<div class="css-org-reason">${esc(r.reason)}</div>` : ""
-			}</td>
+				<td>${type_text(r.type)}</td>
 				<td class="css-r css-total">${fmt((r.total || 0) + (r.deleted || 0))}</td>
 				<td class="css-r">${num_link(r.sent, attrs(r, "records"), "ok")}</td>
 				<td class="css-r">${num_link(r.pending, attrs(r, "Pending"), "warn")}</td>
 				<td class="css-r">${num_link(r.failed, attrs(r, "Failed"), "danger")}</td>
 				<td class="css-r">${num_link(r.deleted, attrs(r, "deleted"), "danger")}</td>
 				<td class="css-r">${num_link(r.total, attrs(r, "records"))}</td>
-				<td class="css-r css-money">${amount}</td>
 			</tr>`;
 		}).join("");
 		const unknown = A.unknown || 0;
@@ -1724,7 +1716,7 @@ class CentralSyncStatus {
 			if (col === "deleted")
 				return v
 					? `<td class="css-r css-money css-text-danger">− ${esc(money(v))}</td>`
-					: '<td class="css-r css-muted">—</td>';
+					: `<td class="css-r css-muted">${unknown ? "not known" : esc(money(0))}</td>`;
 			return v === null || v === undefined
 				? '<td class="css-r css-muted">—</td>'
 				: `<td class="css-r css-money">${esc(money(v))}</td>`;
@@ -1742,7 +1734,7 @@ class CentralSyncStatus {
 			return approved === null && used === null ? null : (approved || 0) - (used || 0);
 		};
 		const amount_cards = amounts
-			? `<h4 class="css-dialog-heading">Claim amounts <span class="css-muted">— approved claims, added up the same way as the hospital's own dashboard</span></h4>
+			? `<h4 class="css-dialog-heading">Contribution summary <span class="css-muted">— approved claims, added up the same way as the hospital's own dashboard</span></h4>
 			   <div class="css-list-table">
 				<table class="css-table css-amt-table">
 					<thead><tr><th>Amount</th><th class="css-r">Total on their site</th><th class="css-r">Shared with central</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
@@ -1815,6 +1807,26 @@ class CentralSyncStatus {
 			title: "See who deleted",
 			cls: "css-who-open",
 		});
+		const money_removed = amounts && bill("deleted");
+		const deleted_line = `<h4 class="css-dialog-heading">Deleted after sharing</h4>
+			<div class="css-del-line">${icon("trash")}<span>${
+			g.deleted
+				? `<b>${fmt(g.deleted)}</b> record${g.deleted === 1 ? "" : "s"} deleted (${g.rows
+						.filter((r) => r.deleted)
+						.map((r) => `${esc(r.type)} ${fmt(r.deleted)}`)
+						.join(", ")}) · no amount removed${
+						unknown
+							? ` <span class="css-muted">(for ${fmt(unknown)} older deletion${
+									unknown === 1 ? "" : "s"
+							  } only the NWP amount was saved)</span>`
+							: ""
+				  }`
+				: "Nothing deleted after sharing"
+		}</span>${
+			g.deleted
+				? '<button type="button" class="btn btn-default btn-xs css-who-open">See them ›</button>'
+				: ""
+		}</div>`;
 		const deleted_cards = `<h4 class="css-dialog-heading">Deleted after sharing <span class="css-muted">— total bill of approved claims</span></h4>
 			   <div class="css-org-stats css-org-stats-money">
 				${deleted_count}
@@ -1836,11 +1848,11 @@ class CentralSyncStatus {
 			   </div>
 			   ${
 					unknown
-						? `<p class="css-muted css-dialog-foot">${fmt(unknown)} older deletion${
-								unknown === 1 ? " was" : "s were"
-						  } logged before the full split was saved: "Deleted" includes only ${
-								unknown === 1 ? "its" : "their"
-						  } NWP contribution (or budget / disbursed amount), not the other parts.</p>`
+						? `<p class="css-muted css-dialog-foot">For ${fmt(
+								unknown
+						  )} older deletion${
+								unknown === 1 ? "" : "s"
+						  } only the NWP amount (or budget / disbursed amount) was saved, so "Amount deleted" may be lower than the real figure.</p>`
 						: ""
 				}`;
 		// Patients, claims, bill, NWP: each card opens its own list (same tab).
@@ -1859,16 +1871,20 @@ class CentralSyncStatus {
 				</div>
 				${patient_cards}
 				${grant_cards}
-				${deleted_cards}
-				<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
-				<div class="css-list-table">
-					<table class="css-table">
-						<thead><tr><th>Type</th><th class="css-r">Total on their site</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th><th class="css-r">Amount left</th></tr></thead>
-						<tbody>${rows}</tbody>
-					</table>
+				${money_removed ? deleted_cards : deleted_line}
+				<div class="css-two-tables">
+					<div class="css-tt css-tt-a">
+						<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
+						<div class="css-list-table">
+							<table class="css-table">
+								<thead><tr><th>Type</th><th class="css-r">Total on their site</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
+								<tbody>${rows}</tbody>
+							</table>
+						</div>
+					</div>
+					<div class="css-tt css-tt-b">${amount_cards}</div>
 				</div>
-				${amount_cards}
-				<p class="css-muted css-dialog-foot">Amount left: total bill of approved claims, grant approved for budgets, disbursed amount for disbursements.</p>
+				<div class="css-pt-inline"></div>
 			</div>`);
 		$w.find(".css-num").on("click", (e) => {
 			const $btn = $(e.currentTarget);
@@ -1877,7 +1893,7 @@ class CentralSyncStatus {
 		$w.find("button.css-who-open").on("click", () =>
 			this.open_frappe_list(g.organization, "", "deleted-all")
 		);
-		this.bind_list_cards($w, g.organization);
+		this.bind_list_cards($w);
 	}
 
 	// ---------- one hospital, then one patient (same tab) ----------
@@ -1911,7 +1927,6 @@ class CentralSyncStatus {
 		const { hospital, patient } = this.view;
 		this.$root.addClass("css-hosp"); // navy accent on these pages
 		if (patient) return this.build_patient();
-		if (CSS_LISTS[this.view.list]) return this.build_list();
 		this.page.set_title(hospital);
 		document.title = `${hospital} · Central Sync Status`;
 		this.crumbs([["Central Sync Status", css_page_url()], [hospital]]);
@@ -1982,6 +1997,18 @@ class CentralSyncStatus {
 						: "",
 				},
 				{
+					key: "nwp_patients",
+					icon: "heart",
+					label: "Patients under NWP",
+					value: fmt(P.nwp_patients || 0),
+					disabled: !P.nwp_patients,
+					extra: P.nwp_patients
+						? `<div class="css-org-stat-money">NWP contribution ${esc(
+								money(P.nwp || 0)
+						  )}</div>`
+						: '<div class="css-org-stat-money css-muted">No claim with an NWP contribution yet</div>',
+				},
+				{
 					key: "claims",
 					icon: "file",
 					label: "Claims",
@@ -2000,23 +2027,45 @@ class CentralSyncStatus {
 		);
 	}
 
-	bind_list_cards($el, org) {
-		$el.find("button.css-pt-card").on("click", (e) =>
-			css_go(css_list_url(org, $(e.currentTarget).attr("data-key")))
-		);
-	}
-
-	build_list() {
-		const { hospital, list } = this.view;
-		this.page.set_title(`${hospital} — ${CSS_LISTS[list]}`);
-		document.title = `${CSS_LISTS[list]} · ${hospital}`;
-		this.crumbs([
-			["Central Sync Status", css_page_url()],
-			[hospital, css_hospital_url(hospital)],
-			[CSS_LISTS[list]],
-		]);
-		if (list === "patients") this.render_patients();
-		else this.render_claims(list);
+	// Patients / Claims: the list opens at the bottom of this page, with
+	// Close; clicking the same card again closes it too.
+	bind_list_cards($el) {
+		const $slot = $el.find(".css-pt-inline");
+		const $cards = $el.find("button.css-pt-card");
+		const show = (key, scroll) => {
+			$slot.empty();
+			$cards.each((i, el) => {
+				const on =
+					!!key &&
+					(CSS_LISTS[key] === "Claims" ? "claims" : key) === $(el).attr("data-key");
+				$(el).toggleClass("css-pt-card-on", on).attr("aria-expanded", on);
+			});
+			if (!key) return css_keep({ view: "", p: "", q: "" });
+			css_keep({ view: key });
+			if (key === "patients" || key === "nwp_patients") this.render_patients($slot, key);
+			else this.render_claims(key, $slot);
+			$slot.find(".css-pt-close").on("click", () => show(""));
+			if (scroll) bring_up();
+		};
+		// Scroll the list up once its rows are in (before that the page is
+		// too short to scroll that far).
+		const bring_up = (tries = 0) => {
+			if ($slot.find(".css-pt-table, .css-empty, .css-error").length || tries > 40)
+				return $slot[0].scrollIntoView({ block: "start", behavior: "smooth" });
+			setTimeout(() => bring_up(tries + 1), 100);
+		};
+		$cards.on("click", (e) => {
+			const $c = $(e.currentTarget);
+			if ($c.hasClass("css-pt-card-on")) return show("");
+			css_keep({ p: "", q: "" });
+			this.view.page = 0;
+			this.view.q = "";
+			show($c.attr("data-key"), true);
+		});
+		// Opened from the address (Back from a patient): same list, same page.
+		if (CSS_LISTS[this.view.list]) {
+			show(this.view.list, true);
+		}
 	}
 
 	// "1–50 of 1,755 patients   Previous 1 2 3 … 36 Next"
@@ -2060,7 +2109,8 @@ class CentralSyncStatus {
 	// Claims of this organization: newest first, highest bill first, or only
 	// the ones NWP pays for. A row opens the patient; the claim number opens
 	// the claim itself in a new tab.
-	render_claims(mode) {
+	render_claims(mode, $parent = this.$root) {
+		mode = "claims"; // one list: every claim, newest first
 		const org = this.view.hospital;
 		const start = this.view;
 		const SUB = {
@@ -2074,72 +2124,11 @@ class CentralSyncStatus {
 				<input type="search" class="form-control input-xs css-pt-find" placeholder="Search patient, claim or invoice no." aria-label="Search claims" value="${esc(
 					start.q
 				)}">
+				<button type="button" class="btn btn-default btn-xs css-pt-close">Close ✕</button>
 			</div>`,
-			this.$root,
+			$parent,
 			SUB[mode]
 		);
-		// Cards above the table choose which claims and in what order.
-		const $cards = $('<div class="css-pt-cards-wrap"></div>').insertBefore(b.$block);
-		let all = null; // totals of every claim, before any search
-		const draw_cards = () => {
-			if (!all) return;
-			// Every card: how many claims, then the amount under it.
-			const plural = (n) => `${fmt(n)} claim${n === 1 ? "" : "s"}`;
-			$cards.html(
-				this.choice_cards(
-					[
-						{
-							key: "claims",
-							icon: "file",
-							label: "All claims, newest first",
-							value: plural(all.total),
-							extra: `<div class="css-org-stat-money"><span class="css-nw">Bill ${esc(
-								money(all.bill)
-							)}</span> · <span class="css-nw">NWP ${esc(
-								money(all.nwp)
-							)}</span></div>`,
-						},
-						{
-							key: "bill",
-							icon: "rupee",
-							label: "Highest bill first",
-							value: plural(all.bill_claims),
-							extra: `<div class="css-org-stat-money">Bill ${esc(
-								money(all.bill)
-							)}</div>`,
-						},
-						{
-							key: "nwp",
-							icon: "heart",
-							label: "With NWP contribution, highest first",
-							value: plural(all.nwp_claims),
-							extra: `<div class="css-org-stat-money">NWP contribution ${esc(
-								money(all.nwp)
-							)}</div>`,
-						},
-					],
-					mode
-				)
-			);
-			$cards.find("button.css-pt-card").on("click", (e) => {
-				const key = $(e.currentTarget).attr("data-key");
-				if (key === mode) return;
-				mode = key;
-				b.$sub.text(SUB[mode]);
-				draw_cards();
-				load(0);
-			});
-		};
-		this.fetch(
-			"get_hospital_claims",
-			{ organization: org, mode: "claims", page_length: 1 },
-			"GET"
-		)
-			.then((r) => {
-				all = r || {};
-				draw_cards();
-			})
-			.catch(() => null);
 		const PAGE = 50;
 		let rows = [];
 		let total = 0;
@@ -2231,77 +2220,24 @@ class CentralSyncStatus {
 		load(start.page);
 	}
 
-	render_patients() {
+	render_patients($parent = this.$root, list = "patients") {
 		const org = this.view.hospital;
 		const start = this.view;
+		const nwp_only = list === "nwp_patients";
 		const b = this.block(
-			"Patients",
+			nwp_only ? "Patients under NWP" : "Patients",
 			`<div class="css-pt-tools">
 				<input type="search" class="form-control input-xs css-pt-find" placeholder="Search name or patient ID" aria-label="Search patients" value="${esc(
 					start.q
 				)}">
+				<button type="button" class="btn btn-default btn-xs css-pt-close">Close ✕</button>
 			</div>`,
-			this.$root,
-			"All claims, any status — click a patient to see each claim"
+			$parent,
+			nwp_only
+				? "Only patients with an NWP contribution, highest first — click a patient to see each claim"
+				: "Most claims first · all claims, any status — click a patient to see each claim"
 		);
-		// Cards above the table choose the order (in place of a drop-down).
-		const $cards = $('<div class="css-pt-cards-wrap"></div>').insertBefore(b.$block);
-		let sort = ["bill", "nwp"].includes(start.sort) ? start.sort : "claims";
-		let totals = null; // the whole organization, before any search
-		const draw_cards = () => {
-			if (!totals) return;
-			// Every card: how many patients, then the amount under it.
-			const plural = (n) => `${fmt(n)} patient${n === 1 ? "" : "s"}`;
-			$cards.html(
-				this.choice_cards(
-					[
-						{
-							key: "claims",
-							icon: "users",
-							label: "Most claims first",
-							value: plural(totals.patients),
-							extra: `<div class="css-org-stat-money">Claims ${fmt(
-								totals.claims
-							)}</div>${
-								totals.many_claims
-									? `<div class="css-org-stat-money css-text-danger">${fmt(
-											totals.many_claims
-									  )} with more than ${fmt(
-											totals.too_many || 5
-									  )} approved claims</div>`
-									: ""
-							}`,
-						},
-						{
-							key: "bill",
-							icon: "rupee",
-							label: "Highest bill first",
-							value: plural(totals.bill_patients),
-							extra: `<div class="css-org-stat-money">Bill ${esc(
-								money(totals.bill)
-							)}</div>`,
-						},
-						{
-							key: "nwp",
-							icon: "heart",
-							label: "With NWP contribution, highest first",
-							value: plural(totals.nwp_patients),
-							extra: `<div class="css-org-stat-money">NWP contribution ${esc(
-								money(totals.nwp)
-							)}</div>`,
-						},
-					],
-					sort
-				)
-			);
-			$cards.find("button.css-pt-card").on("click", (e) => {
-				const key = $(e.currentTarget).attr("data-key");
-				if (key === sort) return;
-				sort = key;
-				draw_cards();
-				load(0);
-			});
-		};
+		const sort = nwp_only ? "nwp" : "claims";
 		// One page of patients at a time from the server, with page
 		// buttons below — every patient is reachable, the table never scrolls
 		// inside itself.
@@ -2318,7 +2254,7 @@ class CentralSyncStatus {
 				r.patient_id
 			)}">
 				<td><a class="css-pt-name" href="${esc(
-					css_patient_url(org, r.hospital, r.patient_id, "patients")
+					css_patient_url(org, r.hospital, r.patient_id, list)
 				)}">${esc(
 				r.patient_name || r.patient_id
 			)}</a><div class="css-muted css-pt-sub">ID ${esc(r.patient_id)}${
@@ -2359,9 +2295,7 @@ class CentralSyncStatus {
 				b.$block[0].scrollIntoView({ block: "start" });
 			});
 			const open = (el) =>
-				css_go(
-					css_patient_url(org, $(el).attr("data-at"), $(el).attr("data-pid"), "patients")
-				);
+				css_go(css_patient_url(org, $(el).attr("data-at"), $(el).attr("data-pid"), list));
 			b.$body.find(".css-prow").on("click", (e) => {
 				if (e.ctrlKey || e.metaKey || e.shiftKey) return; // the name link opens a new tab
 				e.preventDefault();
@@ -2394,28 +2328,11 @@ class CentralSyncStatus {
 					rows = (r && r.rows) || [];
 					total = (r && r.patients) || 0;
 					too_many = (r && r.too_many) || 5;
-					css_keep({
-						sort: sort === "claims" ? "" : sort,
-						p: page ? page + 1 : "",
-						q: query(),
-					});
+					css_keep({ p: page ? page + 1 : "", q: query() });
 					draw();
 				})
 				.catch(() => this.show_error(b.$body, () => load(to_page)));
 		};
-		// The cards' numbers are the whole organization, whatever order,
-		// page or search the list opens with.
-		frappe
-			.xcall(
-				QUALITY_METHOD + "get_patients",
-				{ source_org: org, sort: "claims", with_amount: 1, page_length: 1 },
-				"GET"
-			)
-			.then((r) => {
-				totals = r || {};
-				draw_cards();
-			})
-			.catch(() => null);
 		// Search runs on the server, so it finds every patient, not only the ones loaded.
 		b.$block.find(".css-pt-find").on(
 			"input",
@@ -2633,6 +2550,10 @@ class CentralSyncStatus {
 				? (this.received[label] || {}).total || 0
 				: sum_reported(label, key);
 		const total = (key) => TYPE_LABELS.reduce((n, l) => n + value(l, key), 0);
+		// Received and Deleted open their records; waiting and failed are
+		// counts only. Zero stays plain.
+		const link = (v, label, kind, tone) =>
+			num_link(v, `data-label="${esc(label)}" data-kind="${kind}"`, tone);
 		const plain = (v, tone) =>
 			v
 				? `<span class="${tone ? `css-text-${tone}` : ""}">${fmt(v)}</span>`
@@ -2650,7 +2571,7 @@ class CentralSyncStatus {
 				<td class="css-r">${chip_link(value(label, "received"), `data-label="${esc(label)}"`, "ok")}</td>
 				<td class="css-r">${plain(value(label, "pending"), "amber")}</td>
 				<td class="css-r">${plain(value(label, "failed"), "danger")}</td>
-				<td class="css-r">${plain(value(label, "deleted"))}</td>
+				<td class="css-r">${link(value(label, "deleted"), label, "deleted")}</td>
 			</tr>`;
 		this.types.$body.html(`
 			<table class="css-table css-types-table">
@@ -2659,15 +2580,27 @@ class CentralSyncStatus {
 				<tbody>${TYPE_LABELS.map(row).join("")}</tbody>
 				<tfoot><tr>
 					<td>All types</td>
-					<td class="css-r">${fmt(total("received"))}</td>
-					<td class="css-r">${fmt(total("pending"))}</td>
-					<td class="css-r">${fmt(total("failed"))}</td>
-					<td class="css-r">${fmt(total("deleted"))}</td>
+					<td class="css-r">${link(total("received"), "", "received")}</td>
+					<td class="css-r">${plain(total("pending"), "amber")}</td>
+					<td class="css-r">${plain(total("failed"), "danger")}</td>
+					<td class="css-r">${link(total("deleted"), "", "deleted")}</td>
 				</tr></tfoot>
 			</table>`);
 		this.types.$body
 			.find(".css-chip-btn")
 			.on("click", (e) => this.open_received($(e.currentTarget).data("label")));
+		this.types.$body.find(".css-num").on("click", (e) => {
+			const label = String($(e.currentTarget).data("label") || "");
+			const kind = $(e.currentTarget).data("kind");
+			const organization = this.organization_field.get_value() || "";
+			if (kind === "received") this.open_received("");
+			else
+				this.open_central_deletions(
+					organization,
+					label ? LABEL_TO_DOCTYPE[label] : "",
+					label || "All types"
+				);
+		});
 	}
 
 	render_central_footer() {
@@ -3088,6 +3021,32 @@ class CentralSyncStatus {
 .css-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;margin:4px 0 12px;}
 .css-back{margin-right:8px;font-weight:500;color:var(--css-nav);border-color:color-mix(in srgb,var(--css-nav) 30%,var(--border-color));}
 @media (max-width:560px){.css-crumbs a.css-crumb,.css-crumbs .css-crumb-sep{display:none;}}
+.css-pt-inline{scroll-margin-top:72px;}
+.css-pt-inline:not(:empty){margin-top:16px;}
+.css-two-tables{display:grid;grid-template-columns:1fr;gap:20px;align-items:start;margin-top:4px;}
+@media (min-width:1600px){.css-two-tables{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);}}
+.css-two-tables>div{min-width:0;}
+/* side by side, both boxes end on the same line; the shorter table's rows spread out */
+@media (min-width:1600px){.css-two-tables{align-items:stretch;}.css-two-tables>.css-tt{display:flex;flex-direction:column;}.css-two-tables>.css-tt>.css-list-table{flex:1;}.css-two-tables>.css-tt>.css-list-table>table{height:100%;}}
+.css-tt-a{--tt:#2563eb;}
+.css-tt-b{--tt:#0f766e;}
+[data-theme="dark"] .css-tt-a{--tt:#7aa2f7;}
+[data-theme="dark"] .css-tt-b{--tt:#5eead4;}
+.css-tt .css-dialog-heading{border-left:4px solid var(--tt);padding-left:10px;color:var(--tt);}
+.css-tt .css-dialog-heading .css-muted{color:var(--text-muted);}
+.css-tt .css-list-table{border:1px solid color-mix(in srgb,var(--tt) 40%,var(--border-color));max-height:none;}
+.css-hosp .css-tt .css-list-table .css-table{min-width:0;}
+.css-hosp .css-tt .css-table th{color:var(--tt);background:color-mix(in srgb,var(--tt) 12%,var(--card-bg));white-space:normal;vertical-align:bottom;}
+.css-tt .css-table th,.css-tt .css-table td{border:1px solid color-mix(in srgb,var(--tt) 18%,var(--border-color));padding-left:10px;padding-right:10px;}
+.css-tt .css-table tr>*:first-child{border-left:0;}
+.css-tt .css-table tr>*:last-child{border-right:0;}
+.css-tt .css-table thead tr:first-child>*{border-top:0;}
+.css-tt .css-table tbody tr:last-child>*{border-bottom:0;}
+.css-tt .css-amt-table .css-amt-total td{background:color-mix(in srgb,var(--tt) 6%,var(--card-bg));}
+@media (max-width:1599px){.css-hosp .css-tt .css-list-table .css-table{min-width:760px;}.css-tt .css-list-table{overflow-x:auto;}}
+.css-del-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--border-color);border-radius:8px;padding:10px 14px;background:var(--card-bg);}
+.css-del-line>svg{color:var(--text-muted);flex:none;width:16px;height:16px;}
+.css-del-line .btn{margin-left:auto;}
 .css-back:hover{color:var(--css-nav);background:color-mix(in srgb,var(--css-nav) 6%,var(--card-bg));}
 .css-crumb{color:var(--text-muted);}
 .css-crumb:hover{color:var(--text-color);text-decoration:underline;}
@@ -3104,6 +3063,9 @@ class CentralSyncStatus {
 .css-pt-sub{font-size:12px;margin-top:2px;}
 .css-pt-head .css-org-stats{margin-top:14px;}
 .css-pt-card{font:inherit;color:inherit;text-align:left;cursor:pointer;}
+/* Patients / Claims cards: label and number on the same line in every card. */
+.css-sc.css-pt-card{align-items:flex-start;}
+.css-pt-card .css-sc-go{align-self:center;}
 .css-pt-cards-wrap{margin-bottom:16px;}
 .css-pt-table .css-pt-focus{font-weight:700;}
 .css-pt-who .css-pt-big{font-size:18px;font-weight:700;color:var(--heading-color,var(--text-color));}

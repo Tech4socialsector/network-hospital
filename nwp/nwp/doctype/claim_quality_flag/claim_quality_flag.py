@@ -114,50 +114,6 @@ def _detect_duplicate_invoice_number():
 	_clear_stale_flags("Duplicate Invoice Number", seen)
 
 
-def _detect_same_patient_same_visit():
-	"""Same Patient ID, same hospital, same Date of Visit, more than one
-	claim — but only when it is a real risk: NWP pays something on them, or
-	two of them carry the exact same bill amount (a likely double entry).
-	Hospitals routinely bill one visit in parts (consultation, medicines,
-	lab) with no NWP share; those are normal and not flagged."""
-	rows = frappe.db.sql(
-		"""
-		SELECT MAX(organization) AS organization, organization_copy AS hospital, patient_id, date_of_visit,
-		       COUNT(*) AS cnt, GROUP_CONCAT(name ORDER BY name SEPARATOR ', ') AS claim_names,
-		       SUM(IFNULL(apf_contribution, 0)) AS nwp,
-		       COUNT(DISTINCT IFNULL(total_actual_final_bill_in_rs, 0)) AS distinct_amounts
-		FROM `tabPatient Claim Form`
-		WHERE patient_id IS NOT NULL AND patient_id != ''
-		  AND organization_copy IS NOT NULL AND organization_copy != ''
-		  AND date_of_visit IS NOT NULL
-		GROUP BY organization_copy, patient_id, date_of_visit
-		HAVING COUNT(*) > 1
-		   AND (SUM(IFNULL(apf_contribution, 0)) > 0
-		        OR COUNT(DISTINCT IFNULL(total_actual_final_bill_in_rs, 0)) < COUNT(*))
-		""",
-		as_dict=True,
-	)
-	seen = set()
-	for r in rows:
-		reasons = []
-		if r.distinct_amounts < r.cnt:
-			reasons.append("same bill amount repeated")
-		if r.nwp:
-			reasons.append(f"NWP share ₹{int(r.nwp):,}")
-		match_key = f"{r.patient_id}__{r.date_of_visit}"
-		seen.add((r.hospital, match_key))
-		_upsert_flag(
-			"Same Patient Same Visit",
-			r.organization,
-			r.hospital,
-			f"{r.cnt} claims for the same patient's {r.date_of_visit} visit — " + ", ".join(reasons),
-			r.claim_names,
-			match_key=match_key,
-			patient_id=r.patient_id,
-		)
-	_clear_stale_flags("Same Patient Same Visit", seen)
-
-
 def _clear_stale_flags(check_type, seen):
 	"""A flag whose problem is no longer found (data fixed, or the rule got
 	stricter): still waiting for a decision -> removed; sent back to the
@@ -183,50 +139,72 @@ def _clear_stale_flags(check_type, seen):
 			)
 
 
-def hospitals_not_sharing_documents():
-	"""Hospitals whose claims reach central with (almost) no invoice bill
-	files — an organization can choose not to share those files (Org Sync
-	Settings > excluded claim fields). For them "approved without invoice
-	bill" would flag nearly every claim, so that check is skipped: at least
-	10 approved claims and under 5% with a bill file."""
-	rows = frappe.db.sql(
-		"""
-		SELECT organization_copy AS hospital, COUNT(*) AS approved,
-		       SUM(IFNULL(upload_final_bill, '') != '') AS with_docs
-		FROM `tabPatient Claim Form`
-		WHERE approval_status = 'Approved' AND IFNULL(organization_copy, '') != ''
-		GROUP BY organization_copy
-		""",
-		as_dict=True,
-	)
-	return sorted(r.hospital for r in rows if r.approved >= 10 and (r.with_docs or 0) * 20 < r.approved)
+# Claim details every claim should carry (patient name is not checked).
+# Date of discharge only applies to an In Patient stay.
+CLAIM_DETAIL_FIELDS = (
+	("type_of_service", "Type of Service"),
+	("date_of_visit", "Date of visit / admission"),
+	("date_of_discharge", "Date of discharge"),
+	("final_diagnosis", "Final diagnosis"),
+	("why_this_patient_is_eligible_for_subsidy_for_this_service", "Why this patient is eligible"),
+	("package_and_service", "Package and service"),
+)
+DISCHARGE_ONLY_FOR = "In Patient Service"
 
 
-def _detect_approved_missing_document():
-	"""Marked Approved but its invoice bill (Upload final bill) is missing —
-	one flag per claim, not grouped, since each is its own independent gap.
-	The prescription upload is not required, so it is not checked."""
+def _detect_missing_claim_details():
+	"""A claim with any of the details above left empty — one flag per
+	claim, naming exactly what is missing, so the hospital knows what to
+	fill in."""
+	fields = [f for f, _label in CLAIM_DETAIL_FIELDS]
 	rows = frappe.get_all(
 		"Patient Claim Form",
-		filters={"approval_status": "Approved"},
-		fields=["name", "organization", "organization_copy", "upload_final_bill"],
+		filters={"organization_copy": ["is", "set"]},
+		fields=["name", "organization", "organization_copy", "patient_id", *fields],
 	)
-	skip = set(hospitals_not_sharing_documents())
 	seen = set()
 	for r in rows:
-		if not r.organization_copy or r.organization_copy in skip:
+		missing = [
+			label
+			for field, label in CLAIM_DETAIL_FIELDS
+			if not str(r.get(field) or "").strip()
+			and not (field == "date_of_discharge" and r.type_of_service != DISCHARGE_ONLY_FOR)
+		]
+		if not missing:
 			continue
-		if not r.upload_final_bill:
-			seen.add((r.organization_copy, r.name))
-			_upsert_flag(
-				"Approved Missing Document",
-				r.organization,
-				r.organization_copy,
-				"Approved but the invoice bill is not uploaded",
-				r.name,
-				match_key=r.name,
+		seen.add((r.organization_copy, r.name))
+		_upsert_flag(
+			"Missing Claim Details",
+			r.organization,
+			r.organization_copy,
+			"Missing: " + ", ".join(missing),
+			r.name,
+			match_key=r.name,
+			patient_id=r.patient_id,
+		)
+	_clear_stale_flags("Missing Claim Details", seen)
+
+
+# Checks no longer run (a same-day repeat visit is normal; the invoice bill
+# is checked by people). Their flags still waiting for a decision are
+# cleared; decisions people already made stay as a record.
+RETIRED_CHECKS = ("Same Patient Same Visit", "Approved Missing Document")
+
+
+def _retire_checks():
+	for f in frappe.get_all(
+		"Claim Quality Flag",
+		filters={"check_type": ["in", RETIRED_CHECKS], "status": ["in", ["Open", "Ask Hospital"]]},
+		fields=["name", "status"],
+	):
+		if f.status == "Open":
+			frappe.delete_doc("Claim Quality Flag", f.name, ignore_permissions=True, force=True)
+		else:
+			frappe.db.set_value(
+				"Claim Quality Flag",
+				f.name,
+				{"status": "Resolved", "resolution_note": "This check is no longer run."},
 			)
-	_clear_stale_flags("Approved Missing Document", seen)
 
 
 @frappe.whitelist()
@@ -239,8 +217,8 @@ def recompute_all():
 	frappe.only_for("System Manager")
 	_detect_too_many_subsidies()
 	_detect_duplicate_invoice_number()
-	_detect_same_patient_same_visit()
-	_detect_approved_missing_document()
+	_detect_missing_claim_details()
+	_retire_checks()
 	frappe.db.commit()
 	return "Recomputed."
 
@@ -250,8 +228,8 @@ def scheduled_recompute():
 		return
 	_detect_too_many_subsidies()
 	_detect_duplicate_invoice_number()
-	_detect_same_patient_same_visit()
-	_detect_approved_missing_document()
+	_detect_missing_claim_details()
+	_retire_checks()
 	frappe.db.commit()
 
 
@@ -367,12 +345,8 @@ def _claim_names(flag):
 @frappe.whitelist()
 def get_review(organization: str | None = None):
 	"""Everything the data quality review screen needs in one call: every
-	flag with its claims, the NWP money on them and a level —
-	  High:   NWP paid money and the claims have more than one problem
-	  Medium: NWP paid money, one problem
-	  Low:    NWP paid nothing (no money has gone out)
-	plus this week's progress and the hospitals whose documents check is
-	paused because they don't share document files."""
+	flag with its claims, the NWP contribution on them and the other
+	problems found on the same claims."""
 	frappe.only_for("System Manager")
 	if not _is_central_site():
 		return {}
@@ -415,8 +389,6 @@ def get_review(organization: str | None = None):
 	for f in flags:
 		claims = _claim_names(f)
 		money = sum(nwp.get(c, 0) for c in claims)
-		many = any(len(problems.get(c, ())) > 1 for c in claims)
-		level = "High" if money > 0 and many else "Medium" if money > 0 else "Low"
 		if f.reviewed_by and f.reviewed_by not in names:
 			names[f.reviewed_by] = frappe.utils.get_fullname(f.reviewed_by)
 		items.append(
@@ -424,17 +396,11 @@ def get_review(organization: str | None = None):
 				**f,
 				"claims": claims,
 				"nwp": money,
-				"level": level,
 				"other_problems": sorted({p for c in claims for p in problems.get(c, ())} - {f.check_type}),
 				"reviewed_by_name": names.get(f.reviewed_by) if f.reviewed_by else None,
 			}
 		)
-	week_start = frappe.utils.get_first_day_of_week(frappe.utils.nowdate())
-	week = {}
-	for f in flags:
-		if f.status != "Open" and f.reviewed_on and frappe.utils.getdate(f.reviewed_on) >= week_start:
-			week[f.status] = week.get(f.status, 0) + 1
-	return {"items": items, "week": week, "paused": hospitals_not_sharing_documents()}
+	return {"items": items}
 
 
 @frappe.whitelist()
