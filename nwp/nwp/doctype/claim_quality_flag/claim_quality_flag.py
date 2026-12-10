@@ -542,12 +542,14 @@ def get_patients(
 		GROUP BY organization_copy, patient_id
 		{having}
 	"""
-	rows = frappe.db.sql(  # nosemgrep: where/order_by are built only from fixed strings above
+	# Safe: where/order_by are built only from fixed strings above
+	rows = frappe.db.sql(  # nosemgrep
 		f"{grouped} ORDER BY {order_by}, hospital ASC, patient_id ASC LIMIT %(start)s, %(limit)s",
 		values,
 		as_dict=True,
 	)
-	totals = frappe.db.sql(  # nosemgrep: same fixed strings as above
+	# Safe: same fixed strings as above
+	totals = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT COUNT(*) AS patients,
 		       SUM(approved > %(too_many)s) AS many_claims,

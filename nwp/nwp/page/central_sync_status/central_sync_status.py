@@ -192,7 +192,8 @@ def get_hospital_claims(
 			" OR name LIKE %(search)s OR invoice_number LIKE %(search)s)"
 		)
 	where = " AND ".join(conditions)
-	rows = frappe.db.sql(  # nosemgrep: where/order_by are built only from fixed strings above
+	# Safe: where/order_by are built only from fixed strings above
+	rows = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT name, patient_id, name1 AS patient_name, organization_copy AS hospital,
 		       date_of_visit, type_of_service, invoice_number, approval_status,
@@ -205,7 +206,8 @@ def get_hospital_claims(
 		values,
 		as_dict=True,
 	)
-	totals = frappe.db.sql(  # nosemgrep: same fixed strings as above
+	# Safe: same fixed strings as above
+	totals = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT COUNT(*) AS total, SUM(IFNULL(total_actual_final_bill_in_rs, 0)) AS bill,
 		       SUM(IFNULL(apf_contribution, 0)) AS nwp,

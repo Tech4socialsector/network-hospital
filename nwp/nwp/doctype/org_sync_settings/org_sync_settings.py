@@ -131,7 +131,8 @@ def amount_report(doctype):
 	if not exprs:
 		return None
 	sums = ", ".join(f"SUM({sql}) AS `{key}`" for key, sql in exprs.items())
-	rows = frappe.db.sql(  # nosemgrep: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+	# Safe: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+	rows = frappe.db.sql(  # nosemgrep
 		f"""
 		SELECT CASE WHEN pushed_to_central = 1 THEN 'sent'
 		            WHEN IFNULL(central_push_error, '') != '' THEN 'failed'
@@ -156,7 +157,8 @@ def record_amounts(doctype, name):
 	if not exprs:
 		return None
 	sums = ", ".join(f"IFNULL(SUM({sql}), 0) AS `{key}`" for key, sql in exprs.items())
-	row = frappe.db.sql(  # nosemgrep: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+	# Safe: fixed expressions from AMOUNT_SQL / AMOUNT_WHERE only
+	row = frappe.db.sql(  # nosemgrep
 		f"SELECT {sums} FROM `tab{doctype}` WHERE name = %s AND {AMOUNT_WHERE.get(doctype, '1 = 1')}",
 		(name,),
 		as_dict=True,
