@@ -1,10 +1,11 @@
 import re
 
 import frappe
-from frappe.query_builder.functions import Count, Sum
+from frappe.query_builder.functions import Count
 from frappe.utils import cint, flt, get_first_day, now_datetime
 
 from nwp.nwp.doctype.org_sync_settings.org_sync_settings import (
+	AMOUNT_SQL,
 	CLAIM_FIELDS,
 	CLAIM_FILE_FIELDS,
 	REGISTRATION_FIELDS,
@@ -39,64 +40,192 @@ DOCTYPES = (
 )
 
 
-# Money fields summed per record type for the central organization view —
-# claims: the full bill and the NWP contribution; budgets and disbursements:
-# their amount. Only records that have reached central can be summed.
-AMOUNT_FIELDS = {
-	"Patient Claim Form": {"bill": "total_actual_final_bill_in_rs", "nwp": "apf_contribution"},
-	"Network Hospital Budget": {"amount": "total_budget"},
-	"Budget Disbursement": {"amount": "disbursed_amount"},
-}
+@frappe.whitelist(methods=["GET"])
+def get_org_amounts(organization: str) -> dict:
+	"""Central-side money for one partner organization, split the same
+	way as its record counts:
+	  reported — what the organization's own site reported per status
+	             (sent / pending / failed / total), added up the same way
+	             as its own APF Hospital Programme Dashboard;
+	  deleted  — the amounts of records central removed because the
+	             organization deleted them (saved on Central Sync Deletion
+	             Log at that moment); "unknown" counts deletions logged
+	             before the full split was saved;
+	  org_names — the Organization Name(s) on this partner's claims, so
+	             the page can match data quality flags, which carry that
+	             name rather than the partner's."""
+	frappe.has_permission("Org Sync Status Summary", "read", throw=True)
+	reported = {}
+	for row in frappe.get_all(
+		"Org Sync Status Summary",
+		filters={"organization": organization},
+		fields=["reference_doctype", "amounts"],
+	):
+		label = STATUS_TYPE_LABEL.get(row.reference_doctype)
+		if label and row.amounts:
+			reported[label] = frappe.parse_json(row.amounts)
+
+	# Older deletions saved only one amount (deleted_amount): the NWP
+	# contribution for a claim, the budget or the disbursed amount. That
+	# one is still counted; the rest of their split is "unknown".
+	main_key = {
+		"Patient Claim Form": "nwp",
+		"Network Hospital Budget": "approved",
+		"Budget Disbursement": "disbursed",
+	}
+	deleted = {}
+	unknown = 0
+	for log in frappe.get_all(
+		"Central Sync Deletion Log",
+		filters={"organization": organization, "reference_doctype": ["in", list(AMOUNT_SQL)]},
+		fields=["reference_doctype", "deleted_amounts", "deleted_amount", "amounts_recorded"],
+	):
+		label = STATUS_TYPE_LABEL[log.reference_doctype]
+		bucket = deleted.setdefault(label, {})
+		if log.deleted_amounts:
+			parts = frappe.parse_json(log.deleted_amounts)
+		else:
+			unknown += 1
+			parts = {main_key[log.reference_doctype]: log.deleted_amount} if log.amounts_recorded else {}
+		for key, value in parts.items():
+			bucket[key] = bucket.get(key, 0) + flt(value)
+
+	org_names = frappe.get_all(
+		"Patient Claim Form",
+		filters={"source_org": organization, "organization": ["is", "set"]},
+		distinct=True,
+		pluck="organization",
+	)
+	return {"reported": reported, "deleted": deleted, "unknown": unknown, "org_names": org_names}
+
+
+PATIENT_CLAIM_FIELDS = [
+	"name",
+	"date_of_visit",
+	"date_of_discharge",
+	"type_of_service",
+	"treatment_category",
+	"final_diagnosis",
+	"invoice_number",
+	"invoice_date",
+	"approval_status",
+	"does_it_require_apf_contribution",
+	"total_actual_final_bill_in_rs",
+	"existing_hospital_contribution",
+	"additional_hospital_contribution",
+	"patient_contribution_yes",
+	"other_donor_contribution",
+	"apf_contribution",
+	"upload_final_bill",
+	"name1",
+	"gender",
+	"age",
+	"organization",
+]
 
 
 @frappe.whitelist(methods=["GET"])
-def get_org_amounts(organization: str) -> dict:
-	"""Central-side: rupee totals for one organization, per record type —
-	"after" over the records central holds now, "deleted" from the amounts
-	saved on Central Sync Deletion Log when central removed its copy, and
-	"before" = after + deleted. Deletions logged before amounts were saved
-	are counted in "unknown" so the page can say they're not included."""
-	out = {}
-	log = frappe.qb.DocType("Central Sync Deletion Log")
-	for doctype, label, org_field, _hospital_field, _group in DOCTYPES:
-		fields = AMOUNT_FIELDS.get(doctype)
-		if not fields:
-			continue
-		table = frappe.qb.DocType(doctype)
-		row = (
-			frappe.qb.from_(table)
-			.select(*[Sum(table[f]).as_(key) for key, f in fields.items()])
-			.where(table[org_field] == organization)
-			.run(as_dict=True)
+def get_patient_claims(organization: str, hospital: str, patient_id: str) -> dict:
+	"""Every claim of one patient (Patient ID at one hospital) collected
+	from one partner organization, newest first, plus the data quality
+	flags raised on that patient — for the patient page."""
+	frappe.has_permission("Patient Claim Form", "read", throw=True)
+	claims = frappe.get_list(
+		"Patient Claim Form",
+		filters={"source_org": organization, "organization_copy": hospital, "patient_id": patient_id},
+		fields=PATIENT_CLAIM_FIELDS,
+		order_by="date_of_visit desc, creation desc",
+		limit_page_length=MAX_ROWS,
+	)
+	flags = []
+	if frappe.has_permission("Claim Quality Flag", "read"):
+		flags = frappe.get_list(
+			"Claim Quality Flag",
+			filters={"hospital": hospital, "patient_id": patient_id},
+			fields=["name", "check_type", "status", "detail", "claims_involved", "invoice_number"],
+			order_by="flagged_at desc",
+			limit_page_length=200,
 		)
-		after = {key: flt((row[0] if row else {}).get(key)) for key in fields}
+	return {"claims": claims, "flags": flags}
 
-		# The main amount is stored in deleted_amount (NWP contribution for
-		# claims), the claim bill in deleted_bill_amount.
-		deleted_row = (
-			frappe.qb.from_(log)
-			.select(
-				Sum(log.deleted_amount).as_("amount"),
-				Sum(log.deleted_bill_amount).as_("bill"),
-				Count(log.name).as_("rows"),
-				Sum(log.amounts_recorded).as_("known"),
-			)
-			.where((log.organization == organization) & (log.reference_doctype == doctype))
-			.run(as_dict=True)
+
+# How a hospital's claim list can be ordered (fixed strings, never taken
+# from the request) — "nwp" also keeps only claims with an NWP contribution.
+CLAIM_LIST_ORDER = {
+	"claims": "date_of_visit DESC, name DESC",
+	"bill": "IFNULL(total_actual_final_bill_in_rs, 0) DESC, name DESC",
+	"nwp": "IFNULL(apf_contribution, 0) DESC, name DESC",
+}
+CLAIM_LIST_MAX_PAGE = 500
+
+
+@frappe.whitelist(methods=["GET"])
+def get_hospital_claims(
+	organization: str,
+	mode: str = "claims",
+	search: str | None = None,
+	start: int = 0,
+	page_length: int = 50,
+) -> dict:
+	"""One page of the claims collected from one partner organization —
+	newest first, highest bill first, or (nwp) only the claims NWP pays
+	for, highest first — with the count and totals of the whole list."""
+	frappe.has_permission("Patient Claim Form", "read", throw=True)
+	order_by = CLAIM_LIST_ORDER.get(mode)
+	if not order_by:
+		frappe.throw(frappe._("Unknown list."))
+	conditions = ["source_org = %(organization)s"]
+	values = {
+		"organization": organization,
+		"start": max(cint(start), 0),
+		"limit": min(max(cint(page_length), 1), CLAIM_LIST_MAX_PAGE),
+	}
+	if mode == "nwp":
+		conditions.append("IFNULL(apf_contribution, 0) > 0")
+	elif mode == "bill":
+		conditions.append("IFNULL(total_actual_final_bill_in_rs, 0) > 0")
+	if search and search.strip():  # patient name / ID, claim or invoice number
+		term = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+		values["search"] = f"%{term}%"
+		conditions.append(
+			"(patient_id LIKE %(search)s OR name1 LIKE %(search)s"
+			" OR name LIKE %(search)s OR invoice_number LIKE %(search)s)"
 		)
-		d = deleted_row[0] if deleted_row else {}
-		main_key = "nwp" if "nwp" in fields else "amount"
-		deleted = {key: 0.0 for key in fields}
-		deleted[main_key] = flt(d.get("amount"))
-		if "bill" in fields:
-			deleted["bill"] = flt(d.get("bill"))
-		out[label] = {
-			"after": after,
-			"deleted": deleted,
-			"before": {key: after[key] + deleted[key] for key in fields},
-			"unknown": cint(d.get("rows")) - cint(d.get("known")),
-		}
-	return out
+	where = " AND ".join(conditions)
+	# Safe: where/order_by are built only from fixed strings above
+	rows = frappe.db.sql(  # nosemgrep
+		f"""
+		SELECT name, patient_id, name1 AS patient_name, organization_copy AS hospital,
+		       date_of_visit, type_of_service, invoice_number, approval_status,
+		       total_actual_final_bill_in_rs AS bill, apf_contribution AS nwp
+		FROM `tabPatient Claim Form`
+		WHERE {where}
+		ORDER BY {order_by}
+		LIMIT %(start)s, %(limit)s
+		""",
+		values,
+		as_dict=True,
+	)
+	# Safe: same fixed strings as above
+	totals = frappe.db.sql(  # nosemgrep
+		f"""
+		SELECT COUNT(*) AS total, SUM(IFNULL(total_actual_final_bill_in_rs, 0)) AS bill,
+		       SUM(IFNULL(apf_contribution, 0)) AS nwp,
+		       SUM(IFNULL(total_actual_final_bill_in_rs, 0) > 0) AS bill_claims,
+		       SUM(IFNULL(apf_contribution, 0) > 0) AS nwp_claims
+		FROM `tabPatient Claim Form` WHERE {where}
+		""",
+		values,
+		as_dict=True,
+	)[0]
+	return {
+		"rows": rows,
+		"total": cint(totals.total),
+		"bill": flt(totals.bill),
+		"nwp": flt(totals.nwp),
+		"bill_claims": cint(totals.bill_claims),
+		"nwp_claims": cint(totals.nwp_claims),
+	}
 
 
 @frappe.whitelist()

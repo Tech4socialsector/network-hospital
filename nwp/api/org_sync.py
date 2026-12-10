@@ -4,6 +4,8 @@ from difflib import SequenceMatcher
 
 import frappe
 
+from nwp.nwp.doctype.org_sync_settings.org_sync_settings import record_amounts
+
 DUPLICATE_SIMILARITY_THRESHOLD = 0.84
 
 ALLOWED_DOCTYPES = {
@@ -453,6 +455,7 @@ def remove_record(source_org, doctype, source_name, deleted_by=None):
 			frappe.db.get_value(doctype, name, [f for f in (amount_field, bill_field) if f], as_dict=True)
 			or {}
 		)
+		breakdown = record_amounts(doctype, name)
 		frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
 		# Central had no visibility at all into deletions before this —
 		# logged purely so a central user can SEE what was removed and by
@@ -471,6 +474,7 @@ def remove_record(source_org, doctype, source_name, deleted_by=None):
 				"deleted_amount": amounts.get(amount_field) if amount_field else None,
 				"deleted_bill_amount": amounts.get(bill_field) if bill_field else None,
 				"amounts_recorded": 1,
+				"deleted_amounts": frappe.as_json(breakdown) if breakdown else None,
 			}
 		).insert(ignore_permissions=True)
 
@@ -496,6 +500,8 @@ def save_status_report(source_org, summaries, details=None):
 			"sent": s.get("sent", 0),
 			"pending": s.get("pending", 0),
 			"failed": s.get("failed", 0),
+			# Rupee amounts per status (sites on older code send none).
+			"amounts": frappe.as_json(s["amounts"]) if s.get("amounts") else None,
 			"reported_at": now,
 		}
 		if frappe.db.exists("Org Sync Status Summary", name):

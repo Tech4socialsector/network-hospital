@@ -5,11 +5,76 @@ frappe.pages["central-sync-status"].on_page_load = function (wrapper) {
 		single_column: true,
 	});
 
-	new CentralSyncStatus(page);
+	// A hospital's page is #hospital=<partner>, a patient's page adds
+	// &at=<hospital name>&patient=<patient ID>. Both open in this tab;
+	// moving between them (or Back) loads the page again.
+	$(window)
+		.off("hashchange.css")
+		.on("hashchange.css", () => {
+			if (window.location.pathname.endsWith("/central-sync-status"))
+				window.location.reload();
+		});
+	new CentralSyncStatus(page, css_view());
 };
 
 const METHOD = "nwp.nwp.page.central_sync_status.central_sync_status.";
-const PARTNER_METHOD = "nwp.nwp.doctype.sync_partner_organization.sync_partner_organization.";
+
+// The page's own address, under /desk or /app, whichever this site uses.
+const css_page_url = () =>
+	`${window.location.pathname.startsWith("/desk") ? "/desk" : "/app"}/central-sync-status`;
+const css_hospital_url = (org) => `${css_page_url()}#hospital=${encodeURIComponent(org)}`;
+const css_patient_url = (org, at, patient_id, from) =>
+	`${css_hospital_url(org)}&at=${encodeURIComponent(at)}&patient=${encodeURIComponent(
+		patient_id
+	)}${from ? `&from=${encodeURIComponent(from)}` : ""}`;
+// A hospital's lists: patients, or claims (newest / highest bill / NWP only).
+const CSS_LISTS = {
+	patients: "Patients",
+	nwp_patients: "Patients under NWP",
+	claims: "Claims",
+	bill: "Claims",
+	nwp: "Claims",
+};
+const css_list_url = (org, list) => `${css_hospital_url(org)}&view=${encodeURIComponent(list)}`;
+const css_view = () => {
+	const params = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
+	return {
+		hospital: params.get("hospital") || "",
+		at: params.get("at") || "",
+		patient: params.get("patient") || "",
+		list: params.get("view") || "",
+		from: params.get("from") || "",
+		sort: params.get("sort") || "",
+		page: Math.max(Number(params.get("p")) - 1 || 0, 0),
+		q: params.get("q") || "",
+	};
+};
+// Open a page in this tab. Frappe's router takes link clicks itself and
+// changes the address without loading the page, so set the address here
+// and load the page once.
+const css_go = (url) => {
+	window.history.pushState(null, "", url);
+	window.location.reload();
+};
+// Write where the user is on a list (order, page number, search) into the
+// address without loading again, so Back and "Back to …" return to the same
+// place. Empty values are left out.
+const css_keep = (state) => {
+	const params = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
+	Object.entries(state).forEach(([k, v]) => (v ? params.set(k, v) : params.delete(k)));
+	const url = `${window.location.pathname}#${params.toString()}`;
+	window.history.replaceState(null, "", url);
+	sessionStorage.setItem("css-list", url);
+};
+// The list a patient was opened from, with its page and search, if it is
+// this hospital's; otherwise the plain list.
+const css_back_to_list = (org, list) => {
+	const saved = sessionStorage.getItem("css-list") || "";
+	const params = new URLSearchParams(saved.split("#")[1] || "");
+	return params.get("hospital") === org && params.get("view") === list
+		? saved
+		: css_list_url(org, list);
+};
 
 // Short label used on this page -> the real doctype name.
 const LABEL_TO_DOCTYPE = {
@@ -19,15 +84,6 @@ const LABEL_TO_DOCTYPE = {
 	Disbursement: "Budget Disbursement",
 };
 const TYPE_LABELS = Object.keys(LABEL_TO_DOCTYPE);
-
-// Which field holds the organization on each synced doctype (the budget
-// calls it organization_name). Used to open filtered Frappe list views.
-const ORG_FIELD = {
-	"Patient Registration": "organization",
-	"Patient Claim Form": "organization",
-	"Network Hospital Budget": "organization_name",
-	"Budget Disbursement": "organization",
-};
 
 // Column widths shared by "Received by type" and the organization table so
 // their columns line up: name, four record types, last column.
@@ -66,46 +122,15 @@ const QUALITY_CHECKS = [
 		icon: "alert",
 		tone: "danger",
 	},
+	{
+		key: "Missing Claim Details",
+		label: "Claim details missing",
+		question:
+			"Type of service, visit date, discharge date (in-patient), final diagnosis, why eligible or package and service is empty",
+		icon: "file",
+		tone: "warn",
+	},
 ];
-
-// Flag statuses as stored -> as people read them.
-const FLAG_STATUS = {
-	Open: "Needs checking",
-	Resolved: "Fixed",
-	Ignored: "Looks fine",
-	"Ask Hospital": "Sent to hospital",
-	"Suspected Fraud": "Suspected fraud",
-};
-
-// The three decisions a reviewer makes (stored as the flag's status).
-const DECISIONS = [
-	{ status: "Ignored", label: "Looks fine", tone: "ok" },
-	{ status: "Ask Hospital", label: "Ask hospital to fix", tone: "warn" },
-	{ status: "Suspected Fraud", label: "Suspected fraud", tone: "danger" },
-];
-
-// Review levels, set by get_review from the NWP money on the claims.
-const LEVELS = [
-	{ key: "High", hint: "NWP paid money and more than one problem", tone: "danger" },
-	{ key: "Medium", hint: "NWP paid money, one problem", tone: "warn" },
-	{ key: "Low", hint: "NWP paid ₹0 — no money has gone out", tone: "muted" },
-];
-
-function decision_tone(status) {
-	return (
-		{ Ignored: "ok", Resolved: "ok", "Ask Hospital": "warn", "Suspected Fraud": "danger" }[
-			status
-		] || "muted"
-	);
-}
-
-// "PCID-1, PCID-2" -> ['PCID-1', 'PCID-2']
-function claim_list(flag) {
-	return String(flag.claims_involved || "")
-		.split(",")
-		.map((c) => c.trim())
-		.filter(Boolean);
-}
 
 function cint_js(value) {
 	return parseInt(value, 10) || 0;
@@ -146,12 +171,58 @@ const ICONS = {
 	trash: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>',
 	list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
 	download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+	users: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 7M21 20c0-2.6-1.6-4.8-4-5.6"/>',
+	file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+	rupee: '<path d="M7 5h10M7 9h10M7 5h3a4 4 0 0 1 0 8H7l7 7"/>',
+	heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+	wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h.01"/>',
+	send: '<path d="M4 12l16-8-6 16-3-7z"/>',
+	chart: '<path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/>',
+	scale: '<path d="M12 4v16M5 20h14M6 8h12M6 8l-3 6a3 3 0 0 0 6 0zM18 8l-3 6a3 3 0 0 0 6 0z"/>',
+	archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+	minus: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
 };
 
 function icon(name) {
 	return `<svg class="css-icon" viewBox="0 0 24 24" aria-hidden="true">${
 		ICONS[name] || ""
 	}</svg>`;
+}
+
+// A KPI card: icon tile, label, the number (largest text), an optional
+// sub-line, and "›" when clicking opens something. o = { icon, label,
+// value (HTML, already escaped), sub (HTML), key, click, active,
+// disabled, title, cls }. A disabled card is greyed out and not clickable.
+function stat_card(o) {
+	const click = o.click && !o.disabled;
+	const tag = click ? "button" : "div";
+	const cls = [
+		"css-org-stat",
+		"css-sc",
+		click ? "css-sc-click" : "",
+		o.active ? "css-pt-card-on" : "",
+		o.disabled ? "css-sc-off" : "",
+		o.cls || "",
+	]
+		.filter(Boolean)
+		.join(" ");
+	const attrs = [
+		click ? 'type="button"' : "",
+		o.key ? `data-key="${esc(o.key)}"` : "",
+		o.title ? `title="${esc(o.title)}"` : "",
+		o.active ? 'aria-pressed="true"' : "",
+	]
+		.filter(Boolean)
+		.join(" ");
+	return `<${tag} class="${cls}" ${attrs}>
+		<span class="css-sc-icon">${icon(o.icon)}</span>
+		<span class="css-sc-text">
+			<span class="css-org-stat-label">${esc(o.label)}</span>
+			<span class="css-org-stat-value">${o.value}</span>
+			${o.sub || ""}
+		</span>
+		${click && !o.active ? '<span class="css-sc-go" aria-hidden="true">›</span>' : ""}
+	</${tag}>`;
 }
 
 function esc(value) {
@@ -169,6 +240,11 @@ function fmt_datetime(value) {
 	return value ? moment(String(value)).format("D MMM YYYY, HH:mm") : "—";
 }
 
+// A date alone: "2 Dec 2026".
+function fmt_date(value) {
+	return value ? moment(String(value)).format("D MMM YYYY") : "—";
+}
+
 // The server returns at most this many rows per record type in a list.
 const MAX_LIST_ROWS = 2000;
 
@@ -184,11 +260,6 @@ function fmt_short(value) {
 }
 
 // "5:00:00" -> "05:00"
-function hh_mm(value) {
-	const [h, m] = String(value || "").split(":");
-	return h && m ? `${h.padStart(2, "0")}:${m}` : "—";
-}
-
 // "2026-11" -> "Nov '26"
 function month_label(key) {
 	const [y, m] = key.split("-").map(Number);
@@ -286,8 +357,9 @@ function download_csv(filename, header, rows) {
 }
 
 class CentralSyncStatus {
-	constructor(page) {
+	constructor(page, view = {}) {
 		this.page = page;
+		this.view = view;
 		this.ensure_style();
 		this.$root = $('<div class="css-page"></div>').appendTo(page.body);
 		frappe.call({
@@ -295,7 +367,8 @@ class CentralSyncStatus {
 			callback: (r) => {
 				this.ctx = r.message || {};
 				this.is_central = !!this.ctx.is_central;
-				if (this.is_central) this.build_central();
+				if (this.is_central && this.view.hospital) this.build_hospital();
+				else if (this.is_central) this.build_central();
 				else this.build_org();
 			},
 		});
@@ -1175,72 +1248,51 @@ class CentralSyncStatus {
 			fieldtype: "Date",
 		});
 
-		// Two tabs: sync status (default) and data quality. The tab bar also
-		// carries the "Updated" time (mark_updated looks in this.$hero).
+		// Sync status, plus a link to the Data Quality page (its own page
+		// now). The tab bar also carries the "Updated" time (mark_updated
+		// looks in this.$hero).
 		this.$tabs = $(`
 			<div class="css-tabs" role="tablist">
 				<button type="button" class="css-tab" role="tab" data-tab="sync">${icon(
 					"sync"
 				)}<span>Sync status</span></button>
-				<button type="button" class="css-tab" role="tab" data-tab="quality">${icon(
+				<a class="css-tab" href="/app/data-quality">${icon(
 					"list"
-				)}<span>Data quality</span><span class="css-tab-count"></span></button>
+				)}<span>Data quality</span><span class="css-tab-count"></span><span aria-hidden="true">→</span></a>
 				<span class="css-updated css-muted"></span>
 			</div>`).appendTo(this.$root);
 		this.$hero = this.$tabs;
 		this.$tab_sync = $('<div class="css-tab-panel"></div>').appendTo(this.$root);
-		this.$tab_quality = $('<div class="css-tab-panel"></div>').appendTo(this.$root);
-		this.$tabs
-			.find(".css-tab")
-			.on("click", (e) => this.show_tab($(e.currentTarget).data("tab")));
 
 		// --- Sync status tab ---
 		this.$stats = $('<div class="css-kpis"></div>').appendTo(this.$tab_sync);
 		// Received by type first (small, all organizations together), then
 		// the per-organization table below it.
 		this.types = this.block("Received by type", "", this.$tab_sync);
-		this.connections = this.block(
-			"How data reaches central",
-			"",
-			this.$tab_sync,
-			"Central collects each organization's data from its site on the schedule below."
-		);
 		this.orgs = this.block("Partner organizations", "", this.$tab_sync);
 		this.$footer = $('<div class="css-footer"></div>').appendTo(this.$tab_sync);
-
-		// --- Data quality tab: what needs attention now and this week's
-		// progress, then the problems by level (High / Medium / Low) with a
-		// one-at-a-time review, then the lists to send back to hospitals.
-		this.rv = {
-			tab: "open",
-			level: "",
-			hospital: "",
-			page: 0,
-			selected: new Set(),
-			view: "list",
-			queue: [],
-			pos: 0,
-		};
-		this.$dq_top = $('<div class="css-rv-top"></div>').appendTo(this.$tab_quality);
-		this.rv_block = this.block("Problems to check", "", this.$tab_quality, " ");
-		this.send_block = this.block(
-			"Send back to the hospital",
-			"",
-			this.$tab_quality,
-			'Problems you marked "Ask hospital to fix", one list per hospital.'
-		);
-		this.page.add_menu_item(__("Export Suspicious Claims (CSV)"), () => this.export_flags());
-		this.page.add_menu_item(__("Run Data Quality Checks Again"), () => this.rerun_checks());
+		this.page.add_menu_item(__("Data Quality"), () => frappe.set_route("data-quality"));
 
 		this.org_query = "";
+		// Coming back from a hospital (within the hour): same search, page
+		// and group, and that hospital's card in view.
+		try {
+			const back = JSON.parse(sessionStorage.getItem("css-main") || "null");
+			sessionStorage.removeItem("css-main");
+			if (back && Date.now() - back.at < 3600 * 1000) {
+				this.org_query = back.query || "";
+				this.org_page = back.page || 0;
+				this.org_filter = back.filter || "all";
+				this.return_to = back.org;
+			}
+		} catch (e) {
+			// nothing saved — start at the top
+		}
 		this.show_tab("sync");
 		this.load_central();
-		// A fetch started with "Fetch now" reports back when it finishes.
-		frappe.realtime.on("org_sync_push_complete", (data) => {
-			frappe.msgprint({ title: data.title, message: esc(data.message) });
-			this.load_connections();
-			this.load_orgs();
-		});
+		// A fetch started with "Fetch Now" (on the Sync Partner Organization
+		// form) reports back when it finishes; refresh the counts here too.
+		frappe.realtime.on("org_sync_push_complete", () => this.load_orgs());
 	}
 
 	show_tab(tab) {
@@ -1252,7 +1304,6 @@ class CentralSyncStatus {
 				.attr("aria-selected", on ? "true" : "false");
 		});
 		this.$tab_sync.toggle(tab === "sync");
-		this.$tab_quality.toggle(tab === "quality");
 	}
 
 	central_filters(extra = {}) {
@@ -1285,60 +1336,6 @@ class CentralSyncStatus {
 			});
 		this.load_orgs();
 		this.load_quality();
-		this.load_connections();
-	}
-
-	load_connections() {
-		frappe
-			.xcall(PARTNER_METHOD + "get_connections", {}, "GET")
-			.then((rows) => this.render_connections(rows || []))
-			.catch(() => this.show_error(this.connections.$body, () => this.load_connections()));
-	}
-
-	render_connections(rows) {
-		if (!rows.length) {
-			this.empty(this.connections.$body, "No partner organizations set up yet.");
-			return;
-		}
-		const when = (v) => (v ? esc(fmt_datetime(v)) : "—");
-		const schedule = (r) =>
-			!r.partner_url
-				? '<span class="css-muted">Site URL not set</span>'
-				: r.fetch_frequency === "Daily At A Specific Time"
-				? `Daily at ${esc(hh_mm(r.fetch_time))}`
-				: `Every ${esc(r.fetch_interval_minutes)} minutes`;
-		const result = (r) => {
-			if (!r.partner_url) return '<span class="css-muted">—</span>';
-			if (r.last_fetch_error)
-				return `<span class="css-text-danger">${esc(r.last_fetch_error)}</span>`;
-			return esc(r.last_fetch_status || "Not fetched yet");
-		};
-		const row = (r) => `
-			<tr>
-				<td><a href="/app/sync-partner-organization/${encodeURIComponent(r.name)}">${esc(r.name)}</a></td>
-				<td>${schedule(r)}</td>
-				<td>${when(r.last_fetch_at)}</td>
-				<td>${when(r.last_successful_fetch_at)}</td>
-				<td>${result(r)}</td>
-				<td class="css-r">${
-					r.partner_url
-						? `<button type="button" class="btn btn-default btn-xs css-fetch-now" data-partner="${esc(
-								r.name
-						  )}">${__("Fetch now")}</button>`
-						: ""
-				}</td>
-			</tr>`;
-		this.connections.$body.html(`
-			<table class="css-table">
-				<thead><tr><th>Organization</th><th>Schedule</th><th>Last fetch</th><th>Last successful</th><th>Result</th><th></th></tr></thead>
-				<tbody>${rows.map(row).join("")}</tbody>
-			</table>`);
-		this.connections.$body.find(".css-fetch-now").on("click", (e) => {
-			const partner = $(e.currentTarget).data("partner");
-			frappe
-				.xcall(PARTNER_METHOD + "fetch_now", { partner })
-				.then((msg) => frappe.show_alert({ message: msg, indicator: "blue" }, 10));
-		});
 	}
 
 	load_orgs() {
@@ -1353,42 +1350,28 @@ class CentralSyncStatus {
 			.catch(() => this.show_error(this.orgs.$body, () => this.load_orgs()));
 	}
 
-	// Data quality review. get_review gives every flag (one "problem")
-	// with its claims, the NWP money on them and a level (High / Medium /
-	// Low); get_summary keeps feeding the organization popup's counts.
-	// System Managers only.
+	// Open data quality flags per organization and check, for the
+	// organization popup and the "Data quality" link's count. The review
+	// itself is on the Data Quality page.
 	load_quality() {
 		const organization = this.organization_field.get_value() || undefined;
-		Promise.all([
-			frappe.xcall(QUALITY_METHOD + "get_summary", { organization }),
-			frappe.xcall(QUALITY_METHOD + "get_review", { organization }),
-		])
-			.then(([summary, review]) => {
-				review = review || {};
+		frappe
+			.xcall(QUALITY_METHOD + "get_summary", { organization })
+			.then((summary) => {
 				this.quality_rows = summary || [];
-				this.flag_rows = review.items || [];
-				this.review_week = review.week || {};
-				this.review_paused = review.paused || [];
 				this.quality_denied = false;
-				this.rv.selected.clear();
-				this.render_review();
+				const open = this.quality_open();
+				this.$tabs
+					.find(".css-tab-count")
+					.text(fmt(open))
+					.toggleClass("css-tab-count-zero", !open);
 				this.render_orgs();
 			})
 			.catch(() => {
 				this.quality_rows = [];
-				this.flag_rows = [];
 				this.quality_denied = true;
-				this.render_review();
+				this.$tabs.find(".css-tab-count").text("");
 			});
-	}
-
-	// How many different claims a set of flags covers. One claim can fail
-	// several checks, and one flag can cover several claims (e.g. a "same
-	// visit" group), so counting flags would overstate it.
-	claim_count(flags) {
-		const claims = new Set();
-		flags.forEach((r) => (r.claims || claim_list(r)).forEach((c) => claims.add(c)));
-		return claims.size;
 	}
 
 	quality_open(organization, check_type) {
@@ -1399,806 +1382,6 @@ class CentralSyncStatus {
 					(!check_type || r.check_type === check_type)
 			)
 			.reduce((s, r) => s + cint_js(r.open_count), 0);
-	}
-
-	// The rows the list shows now: one level of open problems (biggest NWP
-	// money first), or the ones already decided (latest first).
-	rv_items() {
-		const q = this.rv;
-		return (this.flag_rows || [])
-			.filter(
-				(r) =>
-					(q.tab === "open"
-						? r.status === "Open" && r.level === q.level
-						: r.status !== "Open") &&
-					(!q.hospital || (r.hospital || r.organization) === q.hospital)
-			)
-			.sort((a, b) =>
-				q.tab === "open"
-					? b.nwp - a.nwp ||
-					  String(a.hospital || "").localeCompare(String(b.hospital || ""))
-					: String(b.reviewed_on || "").localeCompare(String(a.reviewed_on || ""))
-			);
-	}
-
-	render_review() {
-		const $count = this.$tabs.find(".css-tab-count");
-		if (this.quality_denied) {
-			$count.text("");
-			this.rv_block.$block.hide();
-			this.send_block.$block.hide();
-			this.empty(this.$dq_top, "Only System Managers can see the data quality checks.");
-			return;
-		}
-		this.rv_block.$block.show();
-		this.send_block.$block.show();
-		const open = (this.flag_rows || []).filter((r) => r.status === "Open");
-		const claims = this.claim_count(open);
-		$count.text(fmt(claims)).toggleClass("css-tab-count-zero", !claims);
-		const by = (level) => open.filter((r) => r.level === level);
-		if (!LEVELS.some((l) => l.key === this.rv.level))
-			this.rv.level = (LEVELS.find((l) => by(l.key).length) || LEVELS[0]).key;
-		this.render_review_top(open, by);
-		if (this.rv.view === "case") this.render_case();
-		else this.render_review_list(by);
-		this.render_send_back();
-	}
-
-	// Top: what needs attention now (with "Start checking"), this week's
-	// progress, and which hospitals have the documents check paused.
-	render_review_top(open, by) {
-		const high = by("High");
-		const medium = by("Medium");
-		const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
-		let tone = "ok";
-		let title = "Nothing urgent to check";
-		let sub = open.length
-			? `${plural(open.length, "low-risk problem")} left — NWP paid nothing on them.`
-			: "Every problem found has been checked.";
-		let start = open.length ? "Low" : "";
-		if (high.length) {
-			tone = "danger";
-			title = `${plural(high.length, "problem")} need${
-				high.length === 1 ? "s" : ""
-			} your attention`;
-			sub = `NWP paid money and more than one thing looks wrong · ${plural(
-				this.claim_count(high),
-				"claim"
-			)}. Start here.`;
-			start = "High";
-		} else if (medium.length) {
-			tone = "warn";
-			title = `${plural(medium.length, "problem")} to check`;
-			sub = `NWP paid money on these · ${plural(this.claim_count(medium), "claim")}.`;
-			start = "Medium";
-		}
-		const week = this.review_week || {};
-		const checked = Object.values(week).reduce((n, v) => n + v, 0);
-		const left = high.length + medium.length;
-		const pct = checked + left ? Math.round((checked * 100) / (checked + left)) : 100;
-		const parts = [
-			["Ignored", "looked fine"],
-			["Ask Hospital", "sent to hospital"],
-			["Suspected Fraud", "suspected fraud"],
-			["Resolved", "fixed"],
-		]
-			.filter(([k]) => week[k])
-			.map(([k, label]) => `${fmt(week[k])} ${label}`)
-			.join(" · ");
-		const paused = this.review_paused || [];
-		this.$dq_top.html(`
-			<div class="css-rv-hero">
-				<div class="css-rv-answer css-rv-tone-${tone}">
-					<div class="css-rv-answer-icon">${icon(tone === "ok" ? "check" : "alert")}</div>
-					<div class="css-rv-answer-text">
-						<div class="css-rv-answer-title">${esc(title)}</div>
-						<div class="css-rv-answer-sub">${esc(sub)}</div>
-					</div>
-					${
-						start
-							? `<button type="button" class="btn btn-primary btn-sm css-rv-start" data-level="${start}">Start checking →</button>`
-							: ""
-					}
-				</div>
-				<div class="css-rv-progress">
-					<div class="css-rv-progress-label">Checked this week</div>
-					<div class="css-rv-progress-num">${fmt(checked)} <span>of ${fmt(checked + left)}</span></div>
-					<div class="css-rv-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
-					<div class="css-rv-progress-sub">${parts ? esc(parts) : "Nothing checked yet this week"}</div>
-				</div>
-			</div>
-			${
-				paused.length
-					? `<div class="css-rv-note">${icon(
-							"clock"
-					  )}<div><strong>"Approved without invoice bill" is off for ${esc(
-							paused.join(", ")
-					  )}.</strong>
-						<span>${
-							paused.length === 1 ? "This hospital does" : "These hospitals do"
-						} not share invoice bill files with central, so every claim would look like it has no bill. The check turns back on by itself once bill files are shared.</span></div></div>`
-					: ""
-			}`);
-		this.$dq_top.find(".css-rv-start").on("click", (e) => {
-			const level = $(e.currentTarget).data("level");
-			Object.assign(this.rv, { tab: "open", level, hospital: "", page: 0 });
-			this.rv.selected.clear();
-			const queue = this.rv_items().map((r) => r.name);
-			this.open_case(queue, 0);
-		});
-	}
-
-	render_review_list(by) {
-		const PAGE = 25;
-		const q = this.rv;
-		const rows = this.rv_items();
-		const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-		q.page = Math.min(q.page, pages - 1);
-		const visible = rows.slice(q.page * PAGE, (q.page + 1) * PAGE);
-		const decided = (this.flag_rows || []).filter((r) => r.status !== "Open").length;
-		this.rv_block.$block
-			.find("h3")
-			.text(q.tab === "open" ? "Problems to check" : "Already checked");
-		this.rv_block.$block
-			.find(".css-block-sub")
-			.text(
-				q.tab === "open"
-					? "Biggest NWP money first. Click a row to check it, or tick several to decide them together."
-					: "Your decisions, latest first. You can open any of them again."
-			);
-
-		const hospitals = {};
-		(this.flag_rows || []).forEach((r) => {
-			if (
-				q.tab === "open" ? r.status === "Open" && r.level === q.level : r.status !== "Open"
-			) {
-				const h = r.hospital || r.organization || "—";
-				hospitals[h] = (hospitals[h] || 0) + 1;
-			}
-		});
-		if (q.hospital && !hospitals[q.hospital]) hospitals[q.hospital] = 0;
-		const check_label = (key) =>
-			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
-		const claims_cell = (r) => {
-			const list = r.claims || [];
-			if (!list.length) return "—";
-			return `${record_link("Patient Claim Form", list[0])}${
-				list.length > 1
-					? ` <span class="css-muted">+ ${fmt(list.length - 1)} more</span>`
-					: ""
-			}`;
-		};
-		const n_selected = q.selected.size;
-		const all_page = visible.length && visible.every((r) => q.selected.has(r.name));
-
-		const levels = `<div class="css-rv-levels" role="tablist">
-			${LEVELS.map((l) => {
-				const n = by(l.key).length;
-				const on = q.tab === "open" && q.level === l.key;
-				return `<button type="button" role="tab" aria-selected="${on}" class="css-rv-level css-rv-tone-${
-					l.tone
-				} ${on ? "active" : ""}" data-level="${l.key}">
-					<span class="css-rv-level-top"><span class="css-rv-level-name">${
-						l.key
-					}</span><span class="css-rv-level-n">${fmt(n)}</span></span>
-					<span class="css-rv-level-hint">${esc(l.hint)}</span>
-				</button>`;
-			}).join("")}
-			<button type="button" role="tab" aria-selected="${
-				q.tab === "checked"
-			}" class="css-rv-level css-rv-tone-done ${
-			q.tab === "checked" ? "active" : ""
-		}" data-tab="checked">
-				<span class="css-rv-level-top"><span class="css-rv-level-name">Already checked</span><span class="css-rv-level-n">${fmt(
-					decided
-				)}</span></span>
-				<span class="css-rv-level-hint">Your decisions — open any again</span>
-			</button>
-		</div>`;
-
-		const toolbar = `<div class="css-rv-toolbar">
-			<select class="form-control input-sm css-rv-hosp" aria-label="Hospital">
-				<option value="">All hospitals</option>
-				${Object.keys(hospitals)
-					.sort((a, b) => a.localeCompare(b))
-					.map(
-						(h) =>
-							`<option value="${esc(h)}" ${q.hospital === h ? "selected" : ""}>${esc(
-								h
-							)} (${fmt(hospitals[h])})</option>`
-					)
-					.join("")}
-			</select>
-			<span class="css-muted css-rv-count">${fmt(rows.length)} problem${
-			rows.length === 1 ? "" : "s"
-		} · ${fmt(this.claim_count(rows))} claim${this.claim_count(rows) === 1 ? "" : "s"}</span>
-		</div>`;
-
-		const bulk =
-			q.tab === "open" && n_selected
-				? `<div class="css-rv-bulk">
-					<span class="css-rv-bulk-n">${fmt(n_selected)} selected</span>
-					${
-						all_page && rows.length > visible.length && n_selected < rows.length
-							? `<button type="button" class="btn btn-link btn-xs css-rv-every">Select all ${fmt(
-									rows.length
-							  )}</button>`
-							: ""
-					}
-					<input type="text" class="form-control input-sm css-rv-bulk-note" placeholder="One note for all (optional)" aria-label="Note for all selected">
-					${DECISIONS.map(
-						(d) =>
-							`<button type="button" class="btn btn-sm css-rv-decision css-rv-tone-${
-								d.tone
-							} css-rv-bulk-do" data-status="${d.status}">${esc(d.label)}</button>`
-					).join("")}
-					<button type="button" class="btn btn-link btn-xs css-rv-bulk-clear">Clear</button>
-				</div>`
-				: "";
-
-		const table = !rows.length
-			? `<div class="css-empty">${icon("check")}<div>${
-					q.tab === "open"
-						? `No ${q.level.toLowerCase()} problems left${
-								q.hospital ? ` at ${esc(q.hospital)}` : ""
-						  }.`
-						: "Nothing checked yet."
-			  }</div></div>`
-			: q.tab === "open"
-			? `<table class="css-table css-rv-table">
-					<colgroup><col style="width:44px"><col style="width:22%"><col style="width:16%"><col><col style="width:120px"><col style="width:110px"></colgroup>
-					<thead><tr>
-						<th class="css-rv-cb"><input type="checkbox" class="css-rv-all" ${
-							all_page ? "checked" : ""
-						} aria-label="Select all on this page"></th>
-						<th>Hospital</th><th>Claims</th><th>What looks wrong</th><th class="css-r">NWP money</th><th></th>
-					</tr></thead>
-					<tbody>${visible
-						.map(
-							(r) => `<tr class="css-rv-row ${
-								q.selected.has(r.name) ? "selected" : ""
-							}" data-name="${esc(r.name)}">
-						<td class="css-rv-cb"><input type="checkbox" class="css-rv-pick" data-name="${esc(r.name)}" ${
-								q.selected.has(r.name) ? "checked" : ""
-							} aria-label="Select"></td>
-						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || "—")}</div></td>
-						<td class="css-rv-claims">${claims_cell(r)}</td>
-						<td><div class="css-rv-what">${esc(check_label(r.check_type))}</div>
-							<div class="css-muted css-rv-detail">${esc(r.detail || "")}${
-								r.other_problems && r.other_problems.length
-									? ` · also: ${esc(
-											r.other_problems
-												.map(check_label)
-												.join(", ")
-												.toLowerCase()
-									  )}`
-									: ""
-							}</div></td>
-						<td class="css-r css-rv-money ${r.nwp ? "" : "css-muted"}">${money(r.nwp)}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-check" data-name="${esc(
-							r.name
-						)}">Check →</button></td>
-					</tr>`
-						)
-						.join("")}</tbody>
-				</table>`
-			: `<table class="css-table css-rv-table">
-					<colgroup><col style="width:20%"><col style="width:14%"><col><col style="width:26%"><col style="width:120px"></colgroup>
-					<thead><tr><th>Hospital</th><th>Claims</th><th>What looked wrong</th><th>Decision</th><th></th></tr></thead>
-					<tbody>${visible
-						.map(
-							(r) => `<tr>
-						<td><div class="css-rv-hospital">${esc(r.hospital || r.organization || "—")}</div></td>
-						<td class="css-rv-claims">${claims_cell(r)}</td>
-						<td><div class="css-rv-what">${esc(
-							check_label(r.check_type)
-						)}</div><div class="css-muted css-rv-detail">${esc(
-								r.detail || ""
-							)}</div></td>
-						<td><span class="css-rv-pill css-rv-tone-${decision_tone(r.status)}">${esc(
-								FLAG_STATUS[r.status] || r.status
-							)}</span>
-							<div class="css-muted css-rv-detail">${esc(
-								[
-									r.reviewed_by_name,
-									r.reviewed_on ? fmt_datetime(r.reviewed_on) : "",
-								]
-									.filter(Boolean)
-									.join(" · ")
-							)}</div>
-							${r.resolution_note ? `<div class="css-rv-note-text">“${esc(r.resolution_note)}”</div>` : ""}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-reopen" data-name="${esc(
-							r.name
-						)}">Open again</button></td>
-					</tr>`
-						)
-						.join("")}</tbody>
-				</table>`;
-
-		const pager =
-			pages > 1
-				? `<div class="css-list-pager">
-					<button type="button" class="btn btn-default btn-xs" data-dir="-1" ${
-						q.page === 0 ? "disabled" : ""
-					}>Previous</button>
-					<span class="css-muted">${fmt(q.page * PAGE + 1)}–${fmt(
-						Math.min((q.page + 1) * PAGE, rows.length)
-				  )} of ${fmt(rows.length)}</span>
-					<button type="button" class="btn btn-default btn-xs" data-dir="1" ${
-						q.page >= pages - 1 ? "disabled" : ""
-					}>Next</button>
-				</div>`
-				: "";
-
-		this.rv_block.$body.html(
-			`<div class="css-rv">${levels}${toolbar}${bulk}<div class="css-rv-tablewrap">${table}</div>${pager}</div>`
-		);
-		const $b = this.rv_block.$body;
-		const rerender = () => this.render_review_list(by);
-		$b.find(".css-rv-level").on("click", (e) => {
-			const $t = $(e.currentTarget);
-			if ($t.data("tab") === "checked") q.tab = "checked";
-			else Object.assign(q, { tab: "open", level: $t.data("level") });
-			q.page = 0;
-			q.selected.clear();
-			rerender();
-		});
-		$b.find(".css-rv-hosp").on("change", (e) => {
-			q.hospital = e.target.value;
-			q.page = 0;
-			q.selected.clear();
-			rerender();
-		});
-		$b.find(".css-rv-pick")
-			.on("click", (e) => e.stopPropagation())
-			.on("change", (e) => {
-				const name = $(e.currentTarget).data("name");
-				if (e.target.checked) q.selected.add(name);
-				else q.selected.delete(name);
-				rerender();
-			});
-		$b.find(".css-rv-all").on("change", (e) => {
-			visible.forEach((r) =>
-				e.target.checked ? q.selected.add(r.name) : q.selected.delete(r.name)
-			);
-			rerender();
-		});
-		$b.find(".css-rv-every").on("click", () => {
-			rows.forEach((r) => q.selected.add(r.name));
-			rerender();
-		});
-		$b.find(".css-rv-bulk-clear").on("click", () => {
-			q.selected.clear();
-			rerender();
-		});
-		$b.find(".css-rv-bulk-do").on("click", (e) => {
-			const status = $(e.currentTarget).data("status");
-			const note = $b.find(".css-rv-bulk-note").val() || "";
-			const names = [...q.selected];
-			const label = (DECISIONS.find((d) => d.status === status) || {}).label || status;
-			frappe.confirm(__('Mark {0} problems as "{1}"?', [fmt(names.length), label]), () =>
-				this.save_decision(names, status, note)
-			);
-		});
-		$b.find(".css-rv-row").on("click", (e) => {
-			if ($(e.target).closest("a, input, button").length) return;
-			const queue = rows.map((r) => r.name);
-			this.open_case(queue, queue.indexOf($(e.currentTarget).data("name")));
-		});
-		$b.find(".css-rv-check").on("click", (e) => {
-			const queue = rows.map((r) => r.name);
-			this.open_case(queue, queue.indexOf($(e.currentTarget).data("name")));
-		});
-		$b.find(".css-rv-reopen").on("click", (e) =>
-			this.save_decision([$(e.currentTarget).data("name")], "Open", null)
-		);
-		$b.find(".css-list-pager .btn").on("click", (e) => {
-			q.page += Number($(e.currentTarget).data("dir"));
-			rerender();
-		});
-	}
-
-	// Saves one decision for one or many problems, updates the rows in
-	// place, and re-renders everything that counts them.
-	save_decision(names, status, note) {
-		const single = names.length === 1;
-		const call = single
-			? frappe.xcall(QUALITY_METHOD + "set_flag_status", {
-					name: names[0],
-					status,
-					resolution_note: note,
-			  })
-			: frappe.xcall(
-					QUALITY_METHOD + "set_flags_status",
-					{ names: JSON.stringify(names), status, resolution_note: note },
-					"POST",
-					{
-						freeze: true,
-						freeze_message: __("Saving…"),
-					}
-			  );
-		return call.then(() => {
-			const now = frappe.datetime.now_datetime();
-			const set = new Set(names);
-			const was_open = (this.flag_rows || []).filter(
-				(r) => set.has(r.name) && r.status === "Open"
-			).length;
-			(this.flag_rows || []).forEach((r) => {
-				if (!set.has(r.name)) return;
-				const prev = r.status;
-				r.status = status;
-				if (note !== null && note !== undefined) r.resolution_note = note;
-				r.reviewed_by_name = status === "Open" ? null : frappe.session.user_fullname;
-				r.reviewed_on = status === "Open" ? null : now;
-				if (prev !== "Open" && this.review_week[prev]) this.review_week[prev] -= 1;
-			});
-			if (status !== "Open")
-				this.review_week[status] = (this.review_week[status] || 0) + names.length;
-			this.rv.selected.clear();
-			frappe.show_alert(
-				{
-					message:
-						status === "Open"
-							? __("Opened again")
-							: __("{0} marked as {1}", [
-									single
-										? __("1 problem")
-										: `${fmt(names.length)} ${__("problems")}`,
-									FLAG_STATUS[status],
-							  ]),
-					indicator: "green",
-				},
-				3
-			);
-			this.render_review();
-			// Keep the organization popup's counts in step.
-			if (was_open || status === "Open")
-				frappe
-					.xcall(QUALITY_METHOD + "get_summary", {
-						organization: this.organization_field.get_value() || undefined,
-					})
-					.then((summary) => {
-						this.quality_rows = summary || [];
-						this.render_orgs();
-					});
-		});
-	}
-
-	// One problem at a time: the card, three big decisions, then the next.
-	open_case(queue, pos) {
-		Object.assign(this.rv, { view: "case", queue, pos: Math.max(0, pos) });
-		this.render_case();
-		this.rv_block.$block.get(0).scrollIntoView({ behavior: "smooth", block: "start" });
-	}
-
-	close_case() {
-		this.rv.view = "list";
-		this.render_review();
-	}
-
-	render_case() {
-		const q = this.rv;
-		const $b = this.rv_block.$body;
-		this.rv_block.$block.find("h3").text("Check one problem at a time");
-		this.rv_block.$block
-			.find(".css-block-sub")
-			.text("Look at the claims, pick a decision — the next problem opens by itself.");
-		// Skip anything already decided (e.g. in another tab) — move on.
-		while (q.pos < q.queue.length) {
-			const row = (this.flag_rows || []).find((r) => r.name === q.queue[q.pos]);
-			if (row && row.status === "Open") break;
-			q.pos += 1;
-		}
-		if (q.pos >= q.queue.length) {
-			$b.html(`<div class="css-rv-finished">${icon("check")}
-				<div class="css-rv-finished-title">All done for this list</div>
-				<div class="css-muted">Every problem in it has a decision. You can change any of them under "Already checked".</div>
-				<button type="button" class="btn btn-default btn-sm css-rv-back">← Back to the list</button></div>`);
-			$b.find(".css-rv-back").on("click", () => this.close_case());
-			return;
-		}
-		const row = this.flag_rows.find((r) => r.name === q.queue[q.pos]);
-		const level = LEVELS.find((l) => l.key === row.level) || LEVELS[2];
-		const check = QUALITY_CHECKS.find((c) => c.key === row.check_type) || {
-			label: row.check_type,
-			question: "",
-		};
-		const check_label = (key) =>
-			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
-		const left = q.queue.length - q.pos;
-		const pct = Math.round((q.pos * 100) / q.queue.length);
-		$b.html(this.skeleton());
-		const token = (this.case_token = (this.case_token || 0) + 1);
-		frappe.xcall(QUALITY_METHOD + "get_case", { name: row.name }).then((data) => {
-			if (token !== this.case_token || this.rv.view !== "case") return;
-			const claims = (data && data.claims) || [];
-			const doc = (url) =>
-				url
-					? `<a href="${esc(
-							url
-					  )}" target="_blank" rel="noopener" class="css-rv-doc-ok">View</a>`
-					: '<span class="css-rv-doc-missing">Missing</span>';
-			const wrong = [
-				esc(row.detail || check.label),
-				...(row.other_problems || []).map(
-					(p) => `Also: ${esc(check_label(p).toLowerCase())}`
-				),
-				row.nwp
-					? `NWP is paying <strong>${esc(money(row.nwp))}</strong> on ${
-							claims.length > 1 || (data && data.total_claims > 1)
-								? "these claims"
-								: "this claim"
-					  }`
-					: "NWP paid nothing on these claims",
-			];
-			$b.html(`
-				<div class="css-rv-casebar">
-					<button type="button" class="btn btn-default btn-xs css-rv-back">← Back to list</button>
-					<span class="css-rv-casepos">Problem ${fmt(q.pos + 1)} of ${fmt(q.queue.length)}</span>
-					<div class="css-rv-bar css-rv-bar-thin"><span style="width:${pct}%"></span></div>
-					<span class="css-muted css-rv-left">${fmt(left)} left</span>
-					<button type="button" class="btn btn-default btn-xs css-rv-skip">Skip for now →</button>
-				</div>
-				<div class="css-rv-card">
-					<div class="css-rv-card-head">
-						<span class="css-rv-pill css-rv-tone-${level.tone}">${level.key}</span>
-						<span class="css-rv-card-title">${esc(check.label)}</span>
-						<span class="css-rv-card-hosp">${icon("building")}${esc(row.hospital || row.organization || "")}${
-				row.organization && row.organization !== row.hospital
-					? ` <span class="css-muted">· ${esc(row.organization)}</span>`
-					: ""
-			}</span>
-					</div>
-					<div class="css-rv-wrong">
-						<div class="css-rv-col-title">What looks wrong</div>
-						<ul>${wrong.map((w) => `<li>${w}</li>`).join("")}</ul>
-						${
-							check.question
-								? `<div class="css-muted css-rv-rule">This check looks for: ${esc(
-										check.question
-								  )}</div>`
-								: ""
-						}
-					</div>
-					<div class="css-rv-claimsbox">
-						<div class="css-rv-col-title">The claim${claims.length === 1 ? "" : "s"}${
-				data && data.total_claims > claims.length
-					? ` <span class="css-muted">(first ${fmt(claims.length)} of ${fmt(
-							data.total_claims
-					  )})</span>`
-					: ""
-			}</div>
-						<div class="css-rv-tablewrap"><table class="css-table css-rv-ctable">
-							<thead><tr><th>Claim</th><th>Patient</th><th>Visit</th><th>Service</th><th class="css-r">Bill</th><th class="css-r">NWP</th><th>Status</th><th>Invoice no.</th><th>Invoice bill</th></tr></thead>
-							<tbody>${claims
-								.map(
-									(c) => `<tr>
-								<td>${record_link("Patient Claim Form", c.name)}</td>
-								<td>${esc(c.patient_id || "—")}${
-										c.age || c.gender
-											? `<div class="css-muted css-rv-detail">${esc(
-													[c.age, c.gender].filter(Boolean).join(" · ")
-											  )}</div>`
-											: ""
-									}</td>
-								<td class="css-nowrap">${
-									c.date_of_visit
-										? esc(moment(c.date_of_visit).format("D MMM YYYY"))
-										: "—"
-								}</td>
-								<td>${esc(c.type_of_service || "—")}</td>
-								<td class="css-r css-nowrap">${esc(money(c.total_actual_final_bill_in_rs))}</td>
-								<td class="css-r css-nowrap"><strong>${esc(money(c.apf_contribution))}</strong></td>
-								<td>${esc(c.approval_status || "—")}</td>
-								<td>${esc(c.invoice_number || "—")}</td>
-								<td>${doc(c.upload_final_bill)}</td>
-							</tr>`
-								)
-								.join("")}</tbody>
-						</table></div>
-					</div>
-					<div class="css-rv-decide">
-						<label class="css-rv-note-label"><span>Note <span class="css-muted">(optional)</span></span>
-							<input type="text" class="form-control css-rv-note" placeholder="What did you find?">
-						</label>
-						<div class="css-rv-buttons">
-							${DECISIONS.map(
-								(d) =>
-									`<button type="button" class="btn css-rv-decision css-rv-tone-${
-										d.tone
-									} css-rv-case-do" data-status="${d.status}">${esc(
-										d.label
-									)}</button>`
-							).join("")}
-						</div>
-					</div>
-				</div>`);
-			$b.find(".css-rv-back").on("click", () => this.close_case());
-			$b.find(".css-rv-skip").on("click", () => {
-				q.pos += 1;
-				this.render_case();
-			});
-			$b.find(".css-rv-case-do").on("click", (e) => {
-				$b.find(".css-rv-case-do").prop("disabled", true);
-				const status = $(e.currentTarget).data("status");
-				this.save_decision([row.name], status, $b.find(".css-rv-note").val() || "")
-					.then(() =>
-						this.rv_block.$block
-							.get(0)
-							.scrollIntoView({ behavior: "smooth", block: "start" })
-					)
-					.catch(() => $b.find(".css-rv-case-do").prop("disabled", false));
-			});
-		});
-	}
-
-	// Problems marked "Ask hospital to fix", one downloadable list per
-	// hospital. When the hospital corrects a claim and it syncs again, the
-	// problem is marked fixed on its own.
-	render_send_back() {
-		const rows = (this.flag_rows || []).filter((r) => r.status === "Ask Hospital");
-		const groups = {};
-		rows.forEach((r) => {
-			const h = r.hospital || r.organization || "—";
-			(groups[h] = groups[h] || []).push(r);
-		});
-		const check_label = (key) =>
-			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
-		const list = Object.entries(groups).sort((a, b) => b[1].length - a[1].length);
-		this.send_block.$block
-			.find("h3")
-			.text(`Send back to the hospital${list.length ? ` (${fmt(list.length)})` : ""}`);
-		this.send_block.$body.html(
-			list.length
-				? `<table class="css-table css-rv-table">
-					<colgroup><col style="width:30%"><col style="width:12%"><col><col style="width:150px"></colgroup>
-					<thead><tr><th>Hospital</th><th class="css-r">Claims</th><th>What to fix</th><th></th></tr></thead>
-					<tbody>${list
-						.map(
-							([h, items]) => `<tr>
-						<td><div class="css-rv-hospital">${esc(h)}</div><div class="css-muted css-rv-detail">${fmt(
-								items.length
-							)} problem${items.length === 1 ? "" : "s"}</div></td>
-						<td class="css-r"><strong>${fmt(this.claim_count(items))}</strong></td>
-						<td class="css-rv-detail">${esc(
-							[...new Set(items.map((r) => check_label(r.check_type)))].join(" · ")
-						)}</td>
-						<td class="css-r"><button type="button" class="btn btn-default btn-xs css-rv-download" data-hospital="${esc(
-							h
-						)}">${icon("download")} Download list</button></td>
-					</tr>`
-						)
-						.join("")}</tbody>
-				</table>
-				<p class="css-muted css-rv-foot">When the hospital fixes a claim and it reaches central again, the problem is marked fixed on its own.</p>`
-				: `<div class="css-empty css-rv-empty-small"><div>Nothing sent back yet. Problems you mark "Ask hospital to fix" collect here, one list per hospital.</div></div>`
-		);
-		this.send_block.$body.find(".css-rv-download").on("click", (e) => {
-			const h = String($(e.currentTarget).data("hospital"));
-			const items = groups[h] || [];
-			download_csv(
-				`fix-list-${h.replace(/[^A-Za-z0-9]+/g, "-")}-${frappe.datetime.now_date()}.csv`,
-				[
-					"Hospital",
-					"Organization",
-					"Problem",
-					"Details",
-					"Claims",
-					"Note",
-					"Marked by",
-					"Marked on",
-				],
-				items.map((r) => [
-					r.hospital,
-					r.organization,
-					check_label(r.check_type),
-					r.detail,
-					(r.claims || []).join(", "),
-					r.resolution_note || "",
-					r.reviewed_by_name || "",
-					r.reviewed_on || "",
-				])
-			);
-		});
-	}
-
-	rerun_checks() {
-		frappe.confirm(
-			__(
-				"Run all data quality checks again now? It looks at every claim and may take a minute."
-			),
-			() =>
-				frappe
-					.xcall(QUALITY_METHOD + "recompute_all", {}, "POST", {
-						freeze: true,
-						freeze_message: __("Checking claims…"),
-					})
-					.then(() => {
-						frappe.show_alert({ message: __("Checks re-run"), indicator: "green" }, 4);
-						this.load_quality();
-					})
-		);
-	}
-
-	export_flags() {
-		const rows = this.rv_items();
-		download_csv(
-			`data-quality-${frappe.datetime.now_date()}.csv`,
-			[
-				"Level",
-				"Organization",
-				"Hospital",
-				"Problem",
-				"Details",
-				"Claims",
-				"NWP money",
-				"Decision",
-				"Note",
-				"Marked by",
-				"Marked on",
-			],
-			rows.map((r) => [
-				r.level,
-				r.organization,
-				r.hospital,
-				(QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label || r.check_type,
-				r.detail,
-				(r.claims || []).join(", "),
-				r.nwp,
-				FLAG_STATUS[r.status] || r.status,
-				r.resolution_note || "",
-				r.reviewed_by_name || "",
-				r.reviewed_on || "",
-			])
-		);
-	}
-
-	// Popup list of open flags (used from the organization popup).
-	open_quality_flags(organization, check_type) {
-		const rows = (this.flag_rows || []).filter(
-			(r) =>
-				r.status === "Open" &&
-				(!organization || r.organization === organization) &&
-				(!check_type || r.check_type === check_type)
-		);
-		const meta = QUALITY_CHECKS.find((c) => c.key === check_type);
-		this.open_list(
-			`${organization ? `${organization} · ` : ""}${
-				meta ? meta.label : "Data quality"
-			} · Open flags`,
-			rows,
-			[
-				{ label: "Hospital", value: (r) => r.hospital || "" },
-				{
-					label: "Check",
-					value: (r) =>
-						(QUALITY_CHECKS.find((c) => c.key === r.check_type) || {}).label ||
-						r.check_type,
-				},
-				{
-					label: "Detail",
-					value: (r) => r.detail || "",
-					html: (r) => `<span class="css-reason-text">${esc(r.detail || "")}</span>`,
-				},
-				{
-					label: "Claims",
-					value: (r) => r.claims_involved || "",
-					html: (r) =>
-						(r.claims_involved || "")
-							.split(",")
-							.map((c) => c.trim())
-							.filter(Boolean)
-							.map((c) => record_link("Patient Claim Form", c))
-							.join(", "),
-				},
-				{
-					label: "Flagged at",
-					value: (r) => fmt_datetime(r.flagged_at),
-					date: (r) => r.flagged_at,
-				},
-			],
-			"To mark these resolved or ignored, use the Data quality tab."
-		);
 	}
 
 	org_groups() {
@@ -2434,37 +1617,73 @@ class CentralSyncStatus {
 			this.render_orgs();
 		});
 		const find = (name) => all.find((o) => o.name === name);
-		$b.find(".css-ocard").on("click", (e) =>
-			this.open_org_detail(find($(e.currentTarget).data("org")).g)
-		);
+		const open = (e) => {
+			const name = $(e.currentTarget).data("org");
+			sessionStorage.setItem(
+				"css-main",
+				JSON.stringify({
+					at: Date.now(),
+					org: name,
+					query: this.org_query,
+					page: this.org_page,
+					filter: this.org_filter,
+				})
+			);
+			css_go(css_hospital_url(find(name).g.organization));
+		};
+		$b.find(".css-ocard").on("click", open);
+		if (this.return_to) {
+			const card = $b
+				.find(".css-ocard")
+				.filter((i, el) => $(el).attr("data-org") === this.return_to)
+				.get(0);
+			this.return_to = null;
+			// Wait for the blocks above to fill so the card stays in view.
+			if (card)
+				setTimeout(() => {
+					card.scrollIntoView({ block: "center" });
+					card.focus({ preventScroll: true });
+				}, 600);
+		}
 		$b.find(".css-org-link").on("click keydown", (e) => {
 			if (e.type === "keydown" && e.key !== "Enter") return;
-			this.open_org_detail(find($(e.currentTarget).data("org")).g);
+			open(e);
 		});
 	}
 
-	// Everything about one organization in one place: totals by type (each
-	// number opens its records), why things are waiting/failed, and its
-	// open data quality flags.
-	open_org_detail(g) {
-		this.fetch("get_org_amounts", { organization: g.organization }, "GET")
-			.catch(() => null)
-			.then((amounts) => this.render_org_detail(g, amounts));
-	}
-
-	render_org_detail(g, amounts) {
-		// Main amount per type, after deleting (what central holds now).
-		const amount_of = (type) => {
-			if (!amounts || !amounts[type]) return null;
-			const after = amounts[type].after || {};
-			return type === "Claim Form" ? after.nwp : after.amount;
+	// Everything about one organization, drawn into $w: totals by type (each
+	// number opens its records), amounts, deletions and open data quality flags.
+	render_org_detail(g, amounts, $w, patients = null) {
+		// Money per column, split like the counts. "reported" comes from the
+		// organization's own site (approved claims only, added up like its
+		// APF Hospital Programme Dashboard); "deleted" from what central
+		// removed. Columns: before = total on their site (incl. deleted),
+		// sent, pending, failed, deleted, after = left after deleting.
+		const A = amounts || {};
+		const reported = A.reported || {};
+		const has_amounts = Object.keys(reported).length > 0;
+		const del = (label, key) => ((A.deleted || {})[label] || {})[key] || 0;
+		const val = (label, key, col) => {
+			if (col === "deleted") return del(label, key);
+			const r = reported[label];
+			if (!r) return null;
+			const total = (r.total || {})[key] || 0;
+			if (col === "before") return total + del(label, key);
+			if (col === "after") return total;
+			return (r[col] || {})[key] || 0;
 		};
-		const dialog = new frappe.ui.Dialog({
-			title: g.organization,
-			size: "extra-large",
-			fields: [{ fieldtype: "HTML", fieldname: "body" }],
-		});
-		dialog.$wrapper.addClass("css-org-dialog"); // almost full screen width
+		const CLAIM_PARTS = [
+			["hospital", "Default hospital contribution"],
+			["additional", "Additional hospital contribution"],
+			["nwp", "NWP contribution"],
+			["donor", "Other donor contribution"],
+			["patient", "Patient contribution"],
+		];
+		// Total bill = the sum of the parts, as on the hospital's dashboard.
+		const bill = (col) => {
+			const parts = CLAIM_PARTS.map(([key]) => val("Claim Form", key, col));
+			return parts.every((v) => v === null) ? null : parts.reduce((n, v) => n + (v || 0), 0);
+		};
 		const attrs = (row, kind) =>
 			`data-doctype="${esc(row.reference_doctype)}" data-label="${esc(
 				row.type
@@ -2473,83 +1692,175 @@ class CentralSyncStatus {
 		// reported still shows, so nothing central holds goes missing here.
 		const rows = TYPE_LABELS.map((label) => {
 			const r = g.rows.find((x) => x.type === label);
-			const amount =
-				label === "Registration"
-					? '<span class="css-zero">—</span>'
-					: esc(money(amount_of(label)));
 			if (!r)
 				return `
 			<tr>
 				<td>${type_text(label)}<div class="css-org-reason">Not reported by the organization</div></td>
 				<td class="css-r css-zero">—</td><td class="css-r css-zero">—</td><td class="css-r css-zero">—</td>
 				<td class="css-r css-zero">—</td><td class="css-r css-zero">—</td><td class="css-r css-zero">—</td>
-				<td class="css-r css-money">${amount}</td>
 			</tr>`;
 			return `
 			<tr>
-				<td>${type_text(r.type)}${
-				r.reason ? `<div class="css-org-reason">${esc(r.reason)}</div>` : ""
-			}</td>
+				<td>${type_text(r.type)}</td>
 				<td class="css-r css-total">${fmt((r.total || 0) + (r.deleted || 0))}</td>
 				<td class="css-r">${num_link(r.sent, attrs(r, "records"), "ok")}</td>
 				<td class="css-r">${num_link(r.pending, attrs(r, "Pending"), "warn")}</td>
 				<td class="css-r">${num_link(r.failed, attrs(r, "Failed"), "danger")}</td>
 				<td class="css-r">${num_link(r.deleted, attrs(r, "deleted"), "danger")}</td>
 				<td class="css-r">${num_link(r.total, attrs(r, "records"))}</td>
-				<td class="css-r css-money">${amount}</td>
 			</tr>`;
 		}).join("");
-		const unknown = amounts
-			? Object.values(amounts).reduce((n, a) => n + (a.unknown || 0), 0)
-			: 0;
-		const money_row = (label, type, key) => {
-			const a = (amounts || {})[type] || {};
-			const get = (part) => (a[part] || {})[key];
-			return `<tr>
-				<td>${esc(label)}</td>
-				<td class="css-r css-money">${esc(money(get("before")))}</td>
-				<td class="css-r css-money ${get("deleted") ? "css-text-danger" : "css-muted"}">${
-				get("deleted") ? "− " + esc(money(get("deleted"))) : "—"
-			}</td>
-				<td class="css-r css-money">${esc(money(get("after")))}</td>
-			</tr>`;
+		const unknown = A.unknown || 0;
+		const COLS = ["before", "sent", "pending", "failed", "deleted", "after"];
+		const cell = (v, col) => {
+			if (col === "deleted")
+				return v
+					? `<td class="css-r css-money css-text-danger">− ${esc(money(v))}</td>`
+					: `<td class="css-r css-muted">${unknown ? "not known" : esc(money(0))}</td>`;
+			return v === null || v === undefined
+				? '<td class="css-r css-muted">—</td>'
+				: `<td class="css-r css-money">${esc(money(v))}</td>`;
+		};
+		const amt_row = (label, fn, cls = "") =>
+			`<tr class="${cls}"><td>${esc(label)}</td>${COLS.map((col) => cell(fn(col), col)).join(
+				""
+			)}</tr>`;
+		const group_row = (label) =>
+			`<tr class="css-amt-group"><td colspan="${COLS.length + 1}">${esc(label)}</td></tr>`;
+		const grant_balance = (col) => {
+			if (col !== "before" && col !== "after") return null;
+			const approved = val("Budget", "approved", col);
+			const used = val("Claim Form", "nwp", col);
+			return approved === null && used === null ? null : (approved || 0) - (used || 0);
 		};
 		const amount_cards = amounts
-			? `<h4 class="css-dialog-heading">Amounts <span class="css-muted">— before deleting, deleted, and what is left</span></h4>
+			? `<h4 class="css-dialog-heading">Contribution summary <span class="css-muted">— approved claims, added up the same way as the hospital's own dashboard</span></h4>
 			   <div class="css-list-table">
-				<table class="css-table">
-					<thead><tr><th>Amount</th><th class="css-r">Before deleting</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
+				<table class="css-table css-amt-table">
+					<thead><tr><th>Amount</th><th class="css-r">Total on their site</th><th class="css-r">Shared with central</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
 					<tbody>
-						${money_row("Total bill (claims)", "Claim Form", "bill")}
-						${money_row("NWP contribution (claims)", "Claim Form", "nwp")}
-						${money_row("Budget", "Budget", "amount")}
-						${money_row("Disbursed", "Disbursement", "amount")}
+						${CLAIM_PARTS.map(([key, label]) => amt_row(label, (col) => val("Claim Form", key, col))).join("")}
+						${amt_row("Total bill", bill, "css-amt-total")}
 					</tbody>
 				</table>
 			   </div>
 			   ${
-					unknown
-						? `<p class="css-muted css-dialog-foot">${fmt(unknown)} older deletion${
-								unknown === 1 ? " was" : "s were"
-						  } logged before amounts were saved, so ${
-								unknown === 1 ? "its" : "their"
-						  } amount is not in "Deleted".</p>`
-						: ""
+					has_amounts
+						? ""
+						: `<p class="css-muted css-dialog-foot">${esc(
+								g.organization
+						  )}'s site has not reported amounts yet — they appear after its site runs the updated app and central's next fetch. Only "Deleted" is known until then.</p>`
 				}`
 			: "";
-		const checks = this.quality_denied
+		// Card helpers: one big number, optional small lines under it.
+		const show_money = (x) => (x === null || x === undefined ? "—" : esc(money(x)));
+		const card = (label, value, lines = "", icon_name = "chart") =>
+			stat_card({ icon: icon_name, label, value, sub: lines });
+		// Grant figures are "—" until the organization's site reports amounts.
+		const not_reported = has_amounts
 			? ""
-			: `<h4 class="css-dialog-heading">Data quality — open flags</h4>
-			   <div class="css-quality-grid css-quality-compact">${QUALITY_CHECKS.map((c) => {
-					const open = this.quality_open(g.organization, c.key);
-					return `<button type="button" class="css-quality-card css-tone-${
-						open ? c.tone : "ok"
-					}" data-check="${esc(c.key)}" ${open ? "" : "disabled"}>
-							<div class="css-quality-head"><span class="css-quality-label">${esc(c.label)}</span></div>
-							<div class="css-quality-value">${fmt(open)}</div>
-						</button>`;
-				}).join("")}</div>`;
-		dialog.fields_dict.body.$wrapper.html(`
+			: '<div class="css-org-stat-money css-muted">Not reported yet</div>';
+		const nwp_line = (col) =>
+			amounts
+				? `<div class="css-org-stat-money"><span>NWP</span> ${show_money(
+						val("Claim Form", "nwp", col)
+				  )}</div>`
+				: "";
+		// Grant: what is on their site now (after deleting).
+		const grant_cards = amounts
+			? `<h4 class="css-dialog-heading">Grant <span class="css-muted">— on their site now</span></h4>
+			   <div class="css-org-stats css-org-stats-money">
+				${card("Grant approved", show_money(val("Budget", "approved", "after")), not_reported, "wallet")}
+				${card(
+					"Grant disbursed",
+					show_money(val("Disbursement", "disbursed", "after")),
+					not_reported,
+					"send"
+				)}
+				${card(
+					"Grant utilized (NWP contribution)",
+					show_money(val("Claim Form", "nwp", "after")),
+					not_reported,
+					"heart"
+				)}
+				${card("Balance (approved − utilized)", show_money(grant_balance("after")), not_reported, "scale")}
+			   </div>`
+			: "";
+		// Deleted after sharing: how many, and the total bill before / deleted / after.
+		const deleted_types = g.rows
+			.filter((r) => r.deleted)
+			.map(
+				(r) =>
+					`<div class="css-org-stat-money"><span>${esc(r.type)}</span> ${fmt(
+						r.deleted
+					)}</div>`
+			)
+			.join("");
+		const deleted_count = stat_card({
+			icon: "trash",
+			label: "Records deleted",
+			value: fmt(g.deleted || 0),
+			sub: g.deleted
+				? deleted_types
+				: '<div class="css-org-stat-money css-muted">Nothing deleted after sharing</div>',
+			click: !!g.deleted,
+			title: "See who deleted",
+			cls: "css-who-open",
+		});
+		const money_removed = amounts && bill("deleted");
+		const deleted_line = `<h4 class="css-dialog-heading">Deleted after sharing</h4>
+			<div class="css-del-line">${icon("trash")}<span>${
+			g.deleted
+				? `<b>${fmt(g.deleted)}</b> record${g.deleted === 1 ? "" : "s"} deleted (${g.rows
+						.filter((r) => r.deleted)
+						.map((r) => `${esc(r.type)} ${fmt(r.deleted)}`)
+						.join(", ")}) · no amount removed${
+						unknown
+							? ` <span class="css-muted">(for ${fmt(unknown)} older deletion${
+									unknown === 1 ? "" : "s"
+							  } only the NWP amount was saved)</span>`
+							: ""
+				  }`
+				: "Nothing deleted after sharing"
+		}</span>${
+			g.deleted
+				? '<button type="button" class="btn btn-default btn-xs css-who-open">See them ›</button>'
+				: ""
+		}</div>`;
+		const deleted_cards = `<h4 class="css-dialog-heading">Deleted after sharing <span class="css-muted">— total bill of approved claims</span></h4>
+			   <div class="css-org-stats css-org-stats-money">
+				${deleted_count}
+				${card(
+					"Before deleting",
+					show_money(amounts ? bill("before") : null),
+					nwp_line("before"),
+					"archive"
+				)}
+				${card(
+					"Amount deleted",
+					amounts && bill("deleted")
+						? `<span class="css-text-danger">− ${esc(money(bill("deleted")))}</span>`
+						: show_money(amounts ? 0 : null),
+					nwp_line("deleted"),
+					"minus"
+				)}
+				${card("After deleting", show_money(amounts ? bill("after") : null), nwp_line("after"), "check")}
+			   </div>
+			   ${
+					unknown
+						? `<p class="css-muted css-dialog-foot">For ${fmt(
+								unknown
+						  )} older deletion${
+								unknown === 1 ? "" : "s"
+						  } only the NWP amount (or budget / disbursed amount) was saved, so "Amount deleted" may be lower than the real figure.</p>`
+						: ""
+				}`;
+		// Patients, claims, bill, NWP: each card opens its own list (same tab).
+		const patient_cards = patients
+			? `<h4 class="css-dialog-heading">Patients and claims <span class="css-muted">— all claims, any status · click a card to see the list</span></h4>
+			   ${this.list_cards(patients)}`
+			: "";
+		$w.html(`
 			<div class="css-page">
 				<div class="css-org-detail-meta">
 					Last reported ${esc(fmt_datetime(g.reported_at))}${
@@ -2558,63 +1869,647 @@ class CentralSyncStatus {
 				: ""
 		}
 				</div>
-				<div class="css-org-stats css-org-stats-wide">
-					${[
-						["Total on their site", g.total + g.deleted, "before"],
-						["Shared with central", g.sent],
-						["Waiting", g.pending],
-						["Failed", g.failed],
-						["Deleted", g.deleted, "deleted"],
-						["Left after deleting", g.total, "after"],
-					]
-						.map(([l, v, part]) => {
-							// Money under the count: claims' total bill and NWP contribution.
-							const claim =
-								part && amounts ? (amounts["Claim Form"] || {})[part] || {} : null;
-							const money_lines = claim
-								? `<div class="css-org-stat-money"><span>Bill</span> ${esc(
-										money(claim.bill)
-								  )}</div>
-								   <div class="css-org-stat-money"><span>NWP</span> ${esc(money(claim.nwp))}</div>`
-								: "";
-							// Deleted box opens the deletion list (shows who deleted each record).
-							if (part === "deleted" && v > 0) {
-								return `<button type="button" class="css-org-stat css-who-open" title="See who deleted"><div class="css-org-stat-label">${l} ↗</div><div class="css-org-stat-value">${fmt(
-									v
-								)}</div>${money_lines}</button>`;
-							}
-							return `<div class="css-org-stat"><div class="css-org-stat-label">${l}</div><div class="css-org-stat-value">${fmt(
-								v
-							)}</div>${money_lines}</div>`;
-						})
-						.join("")}
+				${patient_cards}
+				${grant_cards}
+				${money_removed ? deleted_cards : deleted_line}
+				<div class="css-two-tables">
+					<div class="css-tt css-tt-a">
+						<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
+						<div class="css-list-table">
+							<table class="css-table">
+								<thead><tr><th>Type</th><th class="css-r">Total on their site</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th></tr></thead>
+								<tbody>${rows}</tbody>
+							</table>
+						</div>
+					</div>
+					<div class="css-tt css-tt-b">${amount_cards}</div>
 				</div>
-				<h4 class="css-dialog-heading">By record type <span class="css-muted">— click a number to see the records</span></h4>
-				<div class="css-list-table">
-					<table class="css-table">
-						<thead><tr><th>Type</th><th class="css-r">Total on their site</th><th class="css-r">Shared</th><th class="css-r">Waiting</th><th class="css-r">Failed</th><th class="css-r">Deleted</th><th class="css-r">Left after deleting</th><th class="css-r">Amount left</th></tr></thead>
-						<tbody>${rows}</tbody>
-					</table>
-				</div>
-				${amount_cards}
-				${checks}
-				<p class="css-muted css-dialog-foot">Amount left: NWP contribution for claims, total budget for budgets, disbursed amount for disbursements.</p>
+				<div class="css-pt-inline"></div>
 			</div>`);
-		const $w = dialog.fields_dict.body.$wrapper;
 		$w.find(".css-num").on("click", (e) => {
 			const $btn = $(e.currentTarget);
 			this.open_frappe_list(g.organization, $btn.data("doctype"), $btn.data("kind"));
 		});
-		$w.find(".css-who-open").on("click", () =>
+		$w.find("button.css-who-open").on("click", () =>
 			this.open_frappe_list(g.organization, "", "deleted-all")
 		);
-		$w.find(".css-quality-card").on("click", (e) => {
-			const query = `organization=${encodeURIComponent(
-				g.organization
-			)}&check_type=${encodeURIComponent($(e.currentTarget).data("check"))}&status=Open`;
-			window.open(`/app/claim-quality-flag?${query}`, "_blank", "noopener");
+		this.bind_list_cards($w);
+	}
+
+	// ---------- one hospital, then one patient (same tab) ----------
+
+	// "Central Sync Status › Hospital › …" — each step goes back in this tab.
+	crumbs(steps) {
+		const up = steps.filter(([, url]) => url).pop();
+		const $c = $(
+			`<nav class="css-crumbs">${
+				up
+					? `<a class="btn btn-default btn-sm css-back" href="${esc(
+							up[1]
+					  )}">← Back to ${esc(up[0])}</a>`
+					: ""
+			}${steps
+				.map(([label, url]) =>
+					url
+						? `<a class="css-crumb" href="${esc(url)}">${esc(label)}</a>`
+						: `<span class="css-crumb-now">${esc(label)}</span>`
+				)
+				.join('<span class="css-crumb-sep">›</span>')}</nav>`
+		).appendTo(this.$root);
+		$c.find("a.css-crumb, a.css-back").on("click", (e) => {
+			if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+			e.preventDefault();
+			css_go(e.currentTarget.getAttribute("href"));
 		});
-		dialog.show();
+	}
+
+	build_hospital() {
+		const { hospital, patient } = this.view;
+		this.$root.addClass("css-hosp"); // navy accent on these pages
+		if (patient) return this.build_patient();
+		this.page.set_title(hospital);
+		document.title = `${hospital} · Central Sync Status`;
+		this.crumbs([["Central Sync Status", css_page_url()], [hospital]]);
+		const b = this.block(
+			hospital,
+			"",
+			this.$root,
+			"What this organization's site holds, what reached central, amounts and deletions"
+		);
+		const load = () => {
+			b.$body.html(this.skeleton(6));
+			Promise.all([
+				this.fetch("get_org_status_summary", { filters: { organization: hospital } }),
+				this.fetch("get_org_amounts", { organization: hospital }, "GET").catch(() => null),
+				frappe
+					.xcall(QUALITY_METHOD + "get_patients", { source_org: hospital }, "GET")
+					.catch(() => null),
+			])
+				.then(([rows, amounts, patients]) => {
+					this.org_rows = rows || [];
+					const g = this.org_groups().find((x) => x.organization === hospital);
+					if (!g)
+						return this.empty(b.$body, `${hospital} has not reported to central yet.`);
+					const $w = $('<div class="css-pad"></div>').appendTo(b.$body.empty());
+					this.render_org_detail(g, amounts, $w, patients);
+				})
+				.catch(() => this.show_error(b.$body, load));
+		};
+		load();
+	}
+
+	// Cards that pick something: items = [{ key, label, value, extra }].
+	// "active" is highlighted; the rest show an arrow.
+	choice_cards(items, active) {
+		return `<div class="css-org-stats css-pt-cards" style="--css-cols:${items.length}">${items
+			.map((it) =>
+				stat_card({
+					icon: it.icon,
+					label: it.label,
+					value: it.value,
+					sub: it.extra,
+					key: it.key,
+					click: true,
+					active: it.key === active,
+					disabled: it.disabled,
+					cls: "css-pt-card",
+				})
+			)
+			.join("")}</div>`;
+	}
+
+	// Hospital page: Patients → patient list, Claims → claim list.
+	list_cards(P) {
+		return this.choice_cards(
+			[
+				{
+					key: "patients",
+					icon: "users",
+					label: "Patients",
+					value: fmt(P.patients || 0),
+					disabled: !P.patients,
+					extra: !P.patients
+						? '<div class="css-org-stat-money css-muted">No claims collected from this organization yet</div>'
+						: P.many_claims
+						? `<div class="css-org-stat-money css-text-danger">${fmt(
+								P.many_claims
+						  )} with more than ${fmt(P.too_many || 5)} approved claims</div>`
+						: "",
+				},
+				{
+					key: "nwp_patients",
+					icon: "heart",
+					label: "Patients under NWP",
+					value: fmt(P.nwp_patients || 0),
+					disabled: !P.nwp_patients,
+					extra: P.nwp_patients
+						? `<div class="css-org-stat-money">NWP contribution ${esc(
+								money(P.nwp || 0)
+						  )}</div>`
+						: '<div class="css-org-stat-money css-muted">No claim with an NWP contribution yet</div>',
+				},
+				{
+					key: "claims",
+					icon: "file",
+					label: "Claims",
+					value: fmt(P.claims || 0),
+					disabled: !P.claims,
+					extra: P.claims
+						? `<div class="css-org-stat-money"><span class="css-nw">Bill ${esc(
+								money(P.bill || 0)
+						  )}</span> · <span class="css-nw">NWP ${esc(
+								money(P.nwp || 0)
+						  )}</span></div>`
+						: '<div class="css-org-stat-money css-muted">Nothing to show yet</div>',
+				},
+			],
+			""
+		);
+	}
+
+	// Patients / Claims: the list opens at the bottom of this page, with
+	// Close; clicking the same card again closes it too.
+	bind_list_cards($el) {
+		const $slot = $el.find(".css-pt-inline");
+		const $cards = $el.find("button.css-pt-card");
+		const show = (key, scroll) => {
+			$slot.empty();
+			$cards.each((i, el) => {
+				const on =
+					!!key &&
+					(CSS_LISTS[key] === "Claims" ? "claims" : key) === $(el).attr("data-key");
+				$(el).toggleClass("css-pt-card-on", on).attr("aria-expanded", on);
+			});
+			if (!key) return css_keep({ view: "", p: "", q: "" });
+			css_keep({ view: key });
+			if (key === "patients" || key === "nwp_patients") this.render_patients($slot, key);
+			else this.render_claims(key, $slot);
+			$slot.find(".css-pt-close").on("click", () => show(""));
+			if (scroll) bring_up();
+		};
+		// Scroll the list up once its rows are in (before that the page is
+		// too short to scroll that far).
+		const bring_up = (tries = 0) => {
+			if ($slot.find(".css-pt-table, .css-empty, .css-error").length || tries > 40)
+				return $slot[0].scrollIntoView({ block: "start", behavior: "smooth" });
+			setTimeout(() => bring_up(tries + 1), 100);
+		};
+		$cards.on("click", (e) => {
+			const $c = $(e.currentTarget);
+			if ($c.hasClass("css-pt-card-on")) return show("");
+			css_keep({ p: "", q: "" });
+			this.view.page = 0;
+			this.view.q = "";
+			show($c.attr("data-key"), true);
+		});
+		// Opened from the address (Back from a patient): same list, same page.
+		if (CSS_LISTS[this.view.list]) {
+			show(this.view.list, true);
+		}
+	}
+
+	// "1–50 of 1,755 patients   Previous 1 2 3 … 36 Next"
+	pager_html(page, size, total, shown, noun) {
+		const pages = Math.max(Math.ceil(total / size), 1);
+		const nums = [];
+		for (let i = 0; i < pages; i++)
+			if (i === 0 || i === pages - 1 || Math.abs(i - page) <= 2) nums.push(i);
+		let last = -1;
+		const buttons = nums
+			.map((i) => {
+				const gap = i - last > 1 ? '<span class="css-muted">…</span>' : "";
+				last = i;
+				return `${gap}<button type="button" class="btn btn-xs ${
+					i === page ? "btn-primary" : "btn-default"
+				} css-pt-page" data-page="${i}" ${i === page ? 'aria-current="page"' : ""}>${fmt(
+					i + 1
+				)}</button>`;
+			})
+			.join("");
+		return `<div class="css-pt-pager">
+			<span class="css-muted">${fmt(total ? page * size + 1 : 0)}–${fmt(page * size + shown)} of ${fmt(
+			total
+		)} ${noun}${total === 1 ? "" : "s"}</span>
+			${
+				pages > 1
+					? `<span class="css-pt-pages">
+						<button type="button" class="btn btn-default btn-xs css-pt-page" data-page="${page - 1}" ${
+							page === 0 ? "disabled" : ""
+					  }>Previous</button>
+						${buttons}
+						<button type="button" class="btn btn-default btn-xs css-pt-page" data-page="${page + 1}" ${
+							page >= pages - 1 ? "disabled" : ""
+					  }>Next</button>
+					</span>`
+					: ""
+			}
+		</div>`;
+	}
+
+	// Claims of this organization: newest first, highest bill first, or only
+	// the ones NWP pays for. A row opens the patient; the claim number opens
+	// the claim itself in a new tab.
+	render_claims(mode, $parent = this.$root) {
+		mode = "claims"; // one list: every claim, newest first
+		const org = this.view.hospital;
+		const start = this.view;
+		const SUB = {
+			claims: "Every claim, any status, newest first — click a row to see the patient",
+			bill: "Claims with a bill amount, highest first — click a row to see the patient",
+			nwp: "Only claims with an NWP contribution, highest first — click a row to see the patient",
+		};
+		const b = this.block(
+			"Claims",
+			`<div class="css-pt-tools">
+				<input type="search" class="form-control input-xs css-pt-find" placeholder="Search patient, claim or invoice no." aria-label="Search claims" value="${esc(
+					start.q
+				)}">
+				<button type="button" class="btn btn-default btn-xs css-pt-close">Close ✕</button>
+			</div>`,
+			$parent,
+			SUB[mode]
+		);
+		const PAGE = 50;
+		let rows = [];
+		let total = 0;
+		let page = 0;
+		let request = 0; // only the newest answer is drawn
+		const query = () => String(b.$block.find(".css-pt-find").val() || "").trim();
+		const tone = (status) =>
+			status === "Approved" ? "ok" : status === "Rejected" ? "danger" : "neutral";
+		const focus = (col) => (col === mode ? " css-pt-focus" : "");
+		const row_html = (c) => `<tr class="css-prow" tabindex="0" data-at="${esc(
+			c.hospital
+		)}" data-pid="${esc(c.patient_id)}">
+			<td class="css-nowrap">${esc(fmt_date(c.date_of_visit))}</td>
+			<td><span class="css-pt-name">${esc(
+				c.patient_name || c.patient_id
+			)}</span><div class="css-muted css-pt-sub">ID ${esc(c.patient_id)} · ${esc(
+			c.hospital
+		)}</div></td>
+			<td class="css-nowrap"><a href="/app/patient-claim-form/${encodeURIComponent(
+				c.name
+			)}" target="_blank" rel="noopener">${esc(c.name)} ↗</a></td>
+			<td class="css-pt-tight">${esc(c.type_of_service || "")}</td>
+			<td>${esc(c.invoice_number || "—")}</td>
+			<td class="css-pt-tight"><span class="css-pill css-pill-${tone(c.approval_status)}">${esc(
+			c.approval_status || "Waiting"
+		)}</span></td>
+			<td class="css-r${focus("bill")}">${esc(money(c.bill))}</td>
+			<td class="css-r${focus("nwp")}">${esc(money(c.nwp))}</td>
+		</tr>`;
+		const draw = () => {
+			b.$body.html(`
+				<div class="css-pt-table">
+					<table class="css-table">
+						<thead><tr><th>Visit date</th><th>Patient</th><th>Claim</th><th>Service</th><th>Invoice no.</th><th>Status</th><th class="css-r">Bill amount</th><th class="css-r">NWP contribution</th></tr></thead>
+						<tbody>${
+							rows.map(row_html).join("") ||
+							`<tr><td colspan="8" class="css-muted css-center">${
+								query()
+									? "No claim matches this search."
+									: "No claims in this list."
+							}</td></tr>`
+						}</tbody>
+					</table>
+				</div>
+				${this.pager_html(page, PAGE, total, rows.length, "claim")}`);
+			b.$body.find(".css-pt-page").on("click", (e) => {
+				load(Number($(e.currentTarget).attr("data-page")));
+				b.$block[0].scrollIntoView({ block: "start" });
+			});
+			const open = (el) =>
+				css_go(css_patient_url(org, $(el).attr("data-at"), $(el).attr("data-pid"), mode));
+			b.$body.find(".css-prow").on("click", (e) => {
+				if ($(e.target).closest("a").length) return; // the claim link opens its own tab
+				open(e.currentTarget);
+			});
+			b.$body.find(".css-prow").on("keydown", (e) => {
+				if (e.key === "Enter" && !$(e.target).closest("a").length) open(e.currentTarget);
+			});
+		};
+		const load = (to_page = 0) => {
+			const id = ++request;
+			b.$body.find(".css-pt-table").css("opacity", 0.5);
+			if (!b.$body.find(".css-pt-table").length) b.$body.html(this.skeleton(6));
+			this.fetch(
+				"get_hospital_claims",
+				{
+					organization: org,
+					mode,
+					search: query(),
+					start: to_page * PAGE,
+					page_length: PAGE,
+				},
+				"GET"
+			)
+				.then((r) => {
+					if (id !== request) return;
+					page = to_page;
+					rows = (r && r.rows) || [];
+					total = (r && r.total) || 0;
+					css_keep({ view: mode, p: page ? page + 1 : "", q: query() });
+					draw();
+				})
+				.catch(() => this.show_error(b.$body, () => load(to_page)));
+		};
+		b.$block.find(".css-pt-find").on(
+			"input",
+			frappe.utils.debounce(() => load(0), 400)
+		);
+		load(start.page);
+	}
+
+	render_patients($parent = this.$root, list = "patients") {
+		const org = this.view.hospital;
+		const start = this.view;
+		const nwp_only = list === "nwp_patients";
+		const b = this.block(
+			nwp_only ? "Patients under NWP" : "Patients",
+			`<div class="css-pt-tools">
+				<input type="search" class="form-control input-xs css-pt-find" placeholder="Search name or patient ID" aria-label="Search patients" value="${esc(
+					start.q
+				)}">
+				<button type="button" class="btn btn-default btn-xs css-pt-close">Close ✕</button>
+			</div>`,
+			$parent,
+			nwp_only
+				? "Only patients with an NWP contribution, highest first — click a patient to see each claim"
+				: "Most claims first · all claims, any status — click a patient to see each claim"
+		);
+		const sort = nwp_only ? "nwp" : "claims";
+		// One page of patients at a time from the server, with page
+		// buttons below — every patient is reachable, the table never scrolls
+		// inside itself.
+		const PAGE = 50;
+		let rows = [];
+		let total = 0;
+		let page = 0;
+		let too_many = 5;
+		let request = 0; // only the newest answer is drawn
+		const query = () => String(b.$block.find(".css-pt-find").val() || "").trim();
+		const row_html = (r) => {
+			const many = (r.approved || 0) > too_many;
+			return `<tr class="css-prow" tabindex="0" data-at="${esc(r.hospital)}" data-pid="${esc(
+				r.patient_id
+			)}">
+				<td><a class="css-pt-name" href="${esc(
+					css_patient_url(org, r.hospital, r.patient_id, list)
+				)}">${esc(
+				r.patient_name || r.patient_id
+			)}</a><div class="css-muted css-pt-sub">ID ${esc(r.patient_id)}${
+				r.gender ? ` · ${esc(r.gender)}` : ""
+			}${r.age ? ` · ${esc(r.age)}` : ""}</div></td>
+				<td>${esc(r.hospital)}</td>
+				<td class="css-r"><strong>${fmt(r.claims)}</strong>${
+				many
+					? ` <span class="css-pill css-pill-danger" title="More than ${too_many} approved claims">${fmt(
+							r.approved
+					  )} approved</span>`
+					: ""
+			}</td>
+				<td class="css-r">${fmt(r.approved)}</td>
+				<td class="css-r">${r.rejected ? fmt(r.rejected) : '<span class="css-zero">0</span>'}</td>
+				<td class="css-r">${r.pending ? fmt(r.pending) : '<span class="css-zero">0</span>'}</td>
+				<td class="css-r">${esc(money(r.bill))}</td>
+				<td class="css-r">${esc(money(r.nwp))}</td>
+				<td class="css-nowrap">${esc(fmt_date(r.last_visit))}</td>
+			</tr>`;
+		};
+		const draw = () => {
+			if (!rows.length && !query() && !page)
+				return this.empty(b.$body, "No claims from this organization yet.");
+			b.$body.html(`
+				<div class="css-pt-table">
+					<table class="css-table">
+						<thead><tr><th>Patient</th><th>Hospital</th><th class="css-r">Claims</th><th class="css-r">Approved</th><th class="css-r">Rejected</th><th class="css-r">Waiting</th><th class="css-r">Bill amount</th><th class="css-r">NWP contribution</th><th>Last visit</th></tr></thead>
+						<tbody>${
+							rows.map(row_html).join("") ||
+							'<tr><td colspan="9" class="css-muted css-center">No patient matches this search.</td></tr>'
+						}</tbody>
+					</table>
+				</div>
+				${this.pager_html(page, PAGE, total, rows.length, "patient")}`);
+			b.$body.find(".css-pt-page").on("click", (e) => {
+				load(Number($(e.currentTarget).attr("data-page")));
+				b.$block[0].scrollIntoView({ block: "start" });
+			});
+			const open = (el) =>
+				css_go(css_patient_url(org, $(el).attr("data-at"), $(el).attr("data-pid"), list));
+			b.$body.find(".css-prow").on("click", (e) => {
+				if (e.ctrlKey || e.metaKey || e.shiftKey) return; // the name link opens a new tab
+				e.preventDefault();
+				open(e.currentTarget);
+			});
+			b.$body.find(".css-prow").on("keydown", (e) => {
+				if (e.key === "Enter") open(e.currentTarget);
+			});
+		};
+		const load = (to_page = 0) => {
+			const id = ++request;
+			b.$body.find(".css-pt-table").css("opacity", 0.5);
+			if (!b.$body.find(".css-pt-table").length) b.$body.html(this.skeleton(6));
+			frappe
+				.xcall(
+					QUALITY_METHOD + "get_patients",
+					{
+						source_org: org,
+						sort,
+						with_amount: 1,
+						search: query(),
+						start: to_page * PAGE,
+						page_length: PAGE,
+					},
+					"GET"
+				)
+				.then((r) => {
+					if (id !== request) return;
+					page = to_page;
+					rows = (r && r.rows) || [];
+					total = (r && r.patients) || 0;
+					too_many = (r && r.too_many) || 5;
+					css_keep({ p: page ? page + 1 : "", q: query() });
+					draw();
+				})
+				.catch(() => this.show_error(b.$body, () => load(to_page)));
+		};
+		// Search runs on the server, so it finds every patient, not only the ones loaded.
+		b.$block.find(".css-pt-find").on(
+			"input",
+			frappe.utils.debounce(() => load(0), 400)
+		);
+		load(start.page);
+	}
+
+	// One patient at one hospital: every claim, newest first, with the
+	// data quality flags raised on them.
+	build_patient() {
+		const { hospital: org, at, patient } = this.view;
+		this.page.set_title(`Patient ${patient}`);
+		const from = CSS_LISTS[this.view.from] ? this.view.from : "patients";
+		this.crumbs([
+			["Central Sync Status", css_page_url()],
+			[org, css_hospital_url(org)],
+			[CSS_LISTS[from], css_back_to_list(org, from)],
+			[`Patient ${patient}`],
+		]);
+		const $head = $('<div class="css-block css-pad css-pt-head"></div>').appendTo(this.$root);
+		const b = this.block(
+			"Claims",
+			"",
+			this.$root,
+			"Every claim of this patient, newest first"
+		);
+		const load = () => {
+			b.$body.html(this.skeleton(6));
+			$head.html(this.skeleton(2));
+			this.fetch(
+				"get_patient_claims",
+				{ organization: org, hospital: at, patient_id: patient },
+				"GET"
+			)
+				.then((r) => this.render_patient(r || {}, $head, b))
+				.catch(() => this.show_error(b.$body, load));
+		};
+		load();
+	}
+
+	render_patient(data, $head, b) {
+		const { at, patient } = this.view;
+		const claims = data.claims || [];
+		const flags = (data.flags || []).filter((f) => f.status === "Open");
+		const first = claims[0] || {};
+		const name = first.name1 || patient;
+		document.title = `${name} · ${patient}`;
+		this.page.set_title(first.name1 ? `${first.name1} (${patient})` : `Patient ${patient}`);
+		const count = (fn) => claims.filter(fn).length;
+		const sum = (key, fn = () => true) =>
+			claims.filter(fn).reduce((n, c) => n + (cint_js(c[key]) || 0), 0);
+		const approved = (c) => c.approval_status === "Approved";
+		const rejected = (c) => c.approval_status === "Rejected";
+		// Visit dates and bill numbers that appear on more than one claim.
+		const repeats = (key) => {
+			const seen = {};
+			claims.forEach((c) => {
+				const v = String(c[key] || "").trim();
+				if (v) seen[v] = (seen[v] || 0) + 1;
+			});
+			return (c) => seen[String(c[key] || "").trim()] > 1;
+		};
+		const same_day = repeats("date_of_visit");
+		const same_bill = repeats("invoice_number");
+		const check_label = (key) =>
+			(QUALITY_CHECKS.find((c) => c.key === key) || {}).label || key;
+		$head.html(`
+			<div class="css-pt-who">
+				<div class="css-pt-big">${esc(name)}</div>
+				<div class="css-muted">Patient ID <b>${esc(patient)}</b> · ${esc(at)}${
+			first.gender ? ` · ${esc(first.gender)}` : ""
+		}${first.age ? ` · Age ${esc(first.age)}` : ""}</div>
+			</div>
+			<div class="css-org-stats css-org-stats-money">
+				${stat_card({
+					icon: "file",
+					label: "Claims",
+					value: fmt(claims.length),
+					sub: `<div class="css-org-stat-money">${
+						[
+							[count(approved), "approved"],
+							[count(rejected), "rejected"],
+							[claims.length - count(approved) - count(rejected), "waiting"],
+						]
+							.filter(([n]) => n)
+							.map(([n, word]) => `${fmt(n)} ${word}`)
+							.join(" · ") || "—"
+					}</div>`,
+				})}
+				${stat_card({
+					icon: "calendar",
+					label: "Visit days",
+					value: fmt(new Set(claims.map((c) => c.date_of_visit).filter(Boolean)).size),
+				})}
+				${stat_card({
+					icon: "rupee",
+					label: "Bill amount",
+					value: esc(money(sum("total_actual_final_bill_in_rs"))),
+					sub: `<div class="css-org-stat-money">Approved ${esc(
+						money(sum("total_actual_final_bill_in_rs", approved))
+					)}</div>`,
+				})}
+				${stat_card({
+					icon: "heart",
+					label: "NWP contribution",
+					value: esc(money(sum("apf_contribution"))),
+					sub: `<div class="css-org-stat-money">Approved ${esc(
+						money(sum("apf_contribution", approved))
+					)}</div>`,
+				})}
+			</div>
+			${
+				flags.length
+					? `<h4 class="css-dialog-heading">Open data quality flags</h4>
+					   <ul class="css-pt-flags">${flags
+							.map(
+								(f) =>
+									`<li><span class="css-pill css-pill-warn">${esc(
+										check_label(f.check_type)
+									)}</span> <span>${esc(f.detail || "")}</span></li>`
+							)
+							.join("")}</ul>`
+					: ""
+			}`);
+		if (!claims.length) return this.empty(b.$body, "No claims found for this patient.");
+		const tone = (status) =>
+			status === "Approved" ? "ok" : status === "Rejected" ? "danger" : "neutral";
+		b.$body.html(`
+			<div class="css-pt-table">
+				<table class="css-table">
+					<thead><tr><th>Visit date</th><th>Claim</th><th>Service</th><th>Invoice no.</th><th>Status</th><th class="css-r">Bill amount</th><th class="css-r">Hospital</th><th class="css-r">Patient</th><th class="css-r">NWP</th><th>Final bill</th></tr></thead>
+					<tbody>${claims
+						.map(
+							(c) => `<tr>
+							<td class="css-nowrap">${esc(fmt_date(c.date_of_visit))}${
+								same_day(c)
+									? '<div><span class="css-pt-tag">Same date</span></div>'
+									: ""
+							}</td>
+							<td class="css-nowrap"><a href="/app/patient-claim-form/${encodeURIComponent(
+								c.name
+							)}" target="_blank" rel="noopener">${esc(c.name)} ↗</a></td>
+							<td class="css-pt-tight">${esc(c.type_of_service || "")}${
+								c.treatment_category
+									? `<div class="css-muted css-pt-sub">${esc(
+											c.treatment_category
+									  )}</div>`
+									: ""
+							}</td>
+							<td>${esc(c.invoice_number || "—")}${
+								same_bill(c)
+									? '<div><span class="css-pt-tag">Same bill</span></div>'
+									: ""
+							}</td>
+							<td class="css-pt-tight"><span class="css-pill css-pill-${tone(c.approval_status)}">${esc(
+								c.approval_status || "Waiting"
+							)}</span></td>
+							<td class="css-r">${esc(money(c.total_actual_final_bill_in_rs))}</td>
+							<td class="css-r">${esc(
+								money(
+									(cint_js(c.existing_hospital_contribution) || 0) +
+										(cint_js(c.additional_hospital_contribution) || 0)
+								)
+							)}</td>
+							<td class="css-r">${esc(money(c.patient_contribution_yes))}</td>
+							<td class="css-r">${esc(money(c.apf_contribution))}</td>
+							<td>${
+								c.upload_final_bill
+									? '<span class="css-text-ok">Uploaded</span>'
+									: '<span class="css-text-danger">Missing</span>'
+							}</td>
+						</tr>`
+						)
+						.join("")}</tbody>
+				</table>
+			</div>`);
 	}
 
 	// Opens Frappe's own list view in a new tab, filtered to this
@@ -2622,7 +2517,9 @@ class CentralSyncStatus {
 	// waiting / failed details the organization reported (with reasons).
 	open_frappe_list(organization, doctype, kind) {
 		let target = doctype;
-		let filters = { [ORG_FIELD[doctype] || "organization"]: organization };
+		// The popup's organization is the partner the records came from
+		// (source_org), not their Organization Name field.
+		let filters = { source_org: organization };
 		if (kind === "deleted-all") {
 			target = "Central Sync Deletion Log";
 			filters = { organization };
@@ -2653,6 +2550,10 @@ class CentralSyncStatus {
 				? (this.received[label] || {}).total || 0
 				: sum_reported(label, key);
 		const total = (key) => TYPE_LABELS.reduce((n, l) => n + value(l, key), 0);
+		// Received and Deleted open their records; waiting and failed are
+		// counts only. Zero stays plain.
+		const link = (v, label, kind, tone) =>
+			num_link(v, `data-label="${esc(label)}" data-kind="${kind}"`, tone);
 		const plain = (v, tone) =>
 			v
 				? `<span class="${tone ? `css-text-${tone}` : ""}">${fmt(v)}</span>`
@@ -2670,7 +2571,7 @@ class CentralSyncStatus {
 				<td class="css-r">${chip_link(value(label, "received"), `data-label="${esc(label)}"`, "ok")}</td>
 				<td class="css-r">${plain(value(label, "pending"), "amber")}</td>
 				<td class="css-r">${plain(value(label, "failed"), "danger")}</td>
-				<td class="css-r">${plain(value(label, "deleted"))}</td>
+				<td class="css-r">${link(value(label, "deleted"), label, "deleted")}</td>
 			</tr>`;
 		this.types.$body.html(`
 			<table class="css-table css-types-table">
@@ -2679,15 +2580,27 @@ class CentralSyncStatus {
 				<tbody>${TYPE_LABELS.map(row).join("")}</tbody>
 				<tfoot><tr>
 					<td>All types</td>
-					<td class="css-r">${fmt(total("received"))}</td>
-					<td class="css-r">${fmt(total("pending"))}</td>
-					<td class="css-r">${fmt(total("failed"))}</td>
-					<td class="css-r">${fmt(total("deleted"))}</td>
+					<td class="css-r">${link(total("received"), "", "received")}</td>
+					<td class="css-r">${plain(total("pending"), "amber")}</td>
+					<td class="css-r">${plain(total("failed"), "danger")}</td>
+					<td class="css-r">${link(total("deleted"), "", "deleted")}</td>
 				</tr></tfoot>
 			</table>`);
 		this.types.$body
 			.find(".css-chip-btn")
 			.on("click", (e) => this.open_received($(e.currentTarget).data("label")));
+		this.types.$body.find(".css-num").on("click", (e) => {
+			const label = String($(e.currentTarget).data("label") || "");
+			const kind = $(e.currentTarget).data("kind");
+			const organization = this.organization_field.get_value() || "";
+			if (kind === "received") this.open_received("");
+			else
+				this.open_central_deletions(
+					organization,
+					label ? LABEL_TO_DOCTYPE[label] : "",
+					label || "All types"
+				);
+		});
 	}
 
 	render_central_footer() {
@@ -2823,7 +2736,8 @@ class CentralSyncStatus {
 		const style = document.createElement("style");
 		style.id = "css-sync-style-v2";
 		style.textContent = `
-.css-page{color:var(--text-color);font-size:13px;padding-bottom:24px;}
+.css-page{--css-nav:#2563eb;color:var(--text-color);font-size:13px;padding-bottom:24px;}
+[data-theme="dark"] .css-page{--css-nav:#7aa2f7;}
 .css-page *{box-sizing:border-box;}
 .css-page .css-r{text-align:right;font-variant-numeric:tabular-nums;}
 .css-page .css-center{text-align:center;}
@@ -2837,13 +2751,13 @@ class CentralSyncStatus {
 .css-tabs{display:flex;gap:6px;padding:6px;margin:0 0 16px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:var(--border-radius-lg,12px);}
 .css-tab{display:inline-flex;align-items:center;gap:8px;background:none;border:1px solid transparent;border-radius:9px;padding:8px 16px;font:inherit;font-size:14px;font-weight:600;color:var(--text-muted);cursor:pointer;}
 .css-tab:hover{color:var(--text-color);background:var(--subtle-fg,var(--bg-light-gray));}
-.css-tab.active{color:var(--text-on-blue);background:var(--bg-blue);border-color:color-mix(in srgb,#2490ef 35%,var(--border-color));font-weight:700;}
+.css-tab.active{color:var(--css-nav);background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));border-color:color-mix(in srgb,var(--css-nav) 35%,var(--border-color));font-weight:700;}
 .css-tabs .css-updated{padding-right:8px;}
-.css-tab:focus-visible{outline:2px solid #2490ef;outline-offset:2px;border-radius:6px;}
+.css-tab:focus-visible{outline:2px solid var(--css-nav);outline-offset:2px;border-radius:6px;}
 .css-tab-count{font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--bg-orange);color:var(--text-on-orange);}
 .css-tab-count:empty{display:none;}
 .css-tab-count.css-tab-count-zero{background:var(--bg-green);color:var(--text-on-green);}
-.css-quality-intro{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;padding:14px 18px;margin-bottom:16px;border:1px solid color-mix(in srgb,#2490ef 30%,var(--border-color));border-radius:var(--border-radius-lg,12px);background:var(--card-bg);}
+.css-quality-intro{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;padding:14px 18px;margin-bottom:16px;border:1px solid color-mix(in srgb,var(--css-nav) 30%,var(--border-color));border-radius:var(--border-radius-lg,12px);background:var(--card-bg);}
 .css-quality-intro .css-muted{font-size:12.5px;margin-top:2px;line-height:1.5;}
 .css-quality-intro-title{font-weight:600;}
 .css-quality-cta{font-size:12px;font-weight:600;margin-top:10px;color:var(--css-ink);}
@@ -2856,7 +2770,7 @@ class CentralSyncStatus {
 .css-flag-tools .css-flag-search{width:240px;}
 .css-flag-tools .css-flag-status{width:130px;}
 .css-filter-chips{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px 0;}
-.css-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border-radius:999px;background:var(--bg-blue);color:var(--text-on-blue);font-size:12px;font-weight:600;}
+.css-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border-radius:999px;background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));color:var(--css-nav);font-size:12px;font-weight:600;}
 .css-filter-chip button{background:none;border:none;padding:0 4px;font-size:14px;line-height:1;color:inherit;cursor:pointer;}
 .css-flag-set{width:112px;font-weight:600;}
 .css-flag-open{color:var(--text-on-orange);}
@@ -2872,19 +2786,19 @@ class CentralSyncStatus {
 .css-seg{border:none;background:none;padding:5px 14px;border-radius:8px;font:inherit;font-size:12.5px;font-weight:600;color:var(--text-muted);cursor:pointer;}
 .css-seg span{font-variant-numeric:tabular-nums;margin-left:4px;color:var(--text-color);}
 .css-seg:hover{color:var(--text-color);}
-.css-seg.active{background:var(--bg-blue);color:var(--text-on-blue);box-shadow:inset 0 0 0 1px color-mix(in srgb,#2490ef 35%,transparent);}
-.css-seg.active span{color:var(--text-on-blue);}
+.css-seg.active{background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));color:var(--css-nav);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--css-nav) 35%,transparent);}
+.css-seg.active span{color:var(--css-nav);}
 .css-seg[data-filter=attention].active span{color:var(--text-on-red);}
 .css-seg[data-filter=waiting].active span{color:#b7791f;}
-.css-showing{margin:12px 16px 0;padding:8px 12px;border-radius:8px;background:var(--bg-blue);color:var(--text-on-blue);font-size:12.5px;}
-.css-showing .css-inline-link{color:var(--text-on-blue);}
+.css-showing{margin:12px 16px 0;padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));color:var(--css-nav);font-size:12.5px;}
+.css-showing .css-inline-link{color:var(--css-nav);}
 .css-matrix-wrap .css-list-pager{padding-bottom:14px;}
 .css-matrix-filters{display:flex;gap:8px;flex-wrap:wrap;}
 .css-matrix-filter{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;border:1px solid var(--border-color);background:var(--card-bg);font:inherit;font-size:12.5px;font-weight:600;color:var(--text-muted);cursor:pointer;}
 .css-matrix-filter span{font-variant-numeric:tabular-nums;color:var(--text-color);}
 .css-matrix-filter:hover{color:var(--text-color);}
-.css-matrix-filter.active{background:var(--bg-blue);border-color:color-mix(in srgb,#2490ef 40%,var(--border-color));color:var(--text-on-blue);}
-.css-matrix-filter.active span{color:var(--text-on-blue);}
+.css-matrix-filter.active{background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));border-color:color-mix(in srgb,var(--css-nav) 40%,var(--border-color));color:var(--css-nav);}
+.css-matrix-filter.active span{color:var(--css-nav);}
 .css-quality-status{margin:0 0 14px;}
 .css-quality-card .css-quality-caption{margin-top:8px;}
 .css-matrix-help{font-size:12px;margin:10px 0 12px;}
@@ -2901,7 +2815,7 @@ class CentralSyncStatus {
 .css-cell-danger{background:none;}
 .css-cell-danger .css-cell-sub{color:var(--text-on-red);font-weight:700;}
 .css-cell:hover .css-cell-main{text-decoration:underline;text-underline-offset:3px;}
-.css-cell:focus-visible{outline:2px solid #2490ef;outline-offset:1px;}
+.css-cell:focus-visible{outline:2px solid var(--css-nav);outline-offset:1px;}
 .css-aligned{table-layout:fixed;}
 .css-table.css-aligned th,.css-table.css-aligned td{padding:10px 16px;}
 .css-table.css-matrix td{padding:5px 8px;}
@@ -2923,7 +2837,7 @@ class CentralSyncStatus {
 .css-dq-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;}
 .css-dq-check{display:flex;flex-direction:column;gap:6px;padding:14px 16px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:10px;font:inherit;color:var(--text-color);text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s;}
 .css-dq-check:hover{border-color:#90c2f5;box-shadow:0 2px 8px rgba(36,144,239,.12);}
-.css-dq-check.active{border-color:#2490ef;box-shadow:inset 0 0 0 1px #2490ef;}
+.css-dq-check.active{border-color:var(--css-nav);box-shadow:inset 0 0 0 1px var(--css-nav);}
 .css-dq-check-label{font-size:14px;font-weight:600;}
 .css-dq-check-help{font-size:12.5px;color:var(--text-muted);line-height:1.45;flex:1;}
 .css-dq-check-value{font-size:13px;font-weight:700;color:#237032;}
@@ -2942,108 +2856,6 @@ class CentralSyncStatus {
 .css-dq-group-text .css-muted{font-size:12px;}
 .css-dq-group-count{font-size:13px;font-weight:700;color:#b54708;background:#fdf3e1;border-radius:999px;padding:2px 10px;}
 .css-dq-group-body .css-dq-table{margin:0;}
-/* Data quality review */
-.css-rv-top{display:flex;flex-direction:column;gap:12px;margin-bottom:16px;}
-.css-rv-hero{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;}
-@media (max-width:900px){.css-rv-hero{grid-template-columns:1fr;}}
-.css-rv-answer{display:flex;align-items:center;gap:14px;padding:18px 20px;border-radius:12px;border:1px solid;}
-.css-rv-answer .css-icon{width:26px;height:26px;}
-.css-rv-answer-text{flex:1;min-width:0;}
-.css-rv-answer-title{font-size:18px;font-weight:700;line-height:1.3;}
-.css-rv-answer-sub{font-size:13px;margin-top:4px;line-height:1.45;}
-.css-rv-answer .css-rv-start{flex:none;min-height:36px;padding:6px 16px;font-weight:600;}
-.css-rv-answer.css-rv-tone-danger{background:#fdf1f1;border-color:#f3c4c4;color:#8a1c1c;}
-.css-rv-answer.css-rv-tone-warn{background:#fdf6ea;border-color:#f3d9a8;color:#7a4a0b;}
-.css-rv-answer.css-rv-tone-ok{background:#eef8f2;border-color:#b6e1c6;color:#1d5b2b;}
-.css-rv-progress{display:flex;flex-direction:column;gap:6px;padding:16px 18px;border:1px solid var(--border-color);border-radius:12px;background:var(--card-bg);}
-.css-rv-progress-label{font-size:12.5px;color:var(--text-muted);}
-.css-rv-progress-num{font-size:22px;font-weight:700;}
-.css-rv-progress-num span{font-size:13.5px;font-weight:500;color:var(--text-muted);}
-.css-rv-progress-sub{font-size:12px;color:var(--text-muted);line-height:1.4;}
-.css-rv-bar{height:8px;border-radius:999px;background:var(--gray-100,#eef0f2);overflow:hidden;}
-.css-rv-bar span{display:block;height:100%;background:#2f9e5a;border-radius:999px;transition:width .3s;}
-.css-rv-bar-thin{height:6px;flex:1;min-width:80px;}
-.css-rv-bar-thin span{background:#2490ef;}
-.css-rv-note{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:#fdf6ea;border:1px solid #f3d9a8;color:#5f4b2a;font-size:13px;line-height:1.45;}
-.css-rv-note .css-icon{width:18px;height:18px;flex:none;margin-top:1px;color:#975a16;}
-.css-rv-note strong{display:block;color:#7a4a0b;}
-.css-rv{display:flex;flex-direction:column;gap:12px;padding:4px 16px 16px;}
-.css-rv-levels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
-@media (max-width:900px){.css-rv-levels{grid-template-columns:repeat(2,minmax(0,1fr));}}
-.css-rv-level{display:flex;flex-direction:column;gap:3px;padding:10px 14px;text-align:left;border:1.5px solid var(--border-color);border-radius:10px;background:var(--card-bg);font:inherit;color:inherit;cursor:pointer;}
-.css-rv-level:hover{border-color:#90c2f5;}
-.css-rv-level-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
-.css-rv-level-name{font-size:14px;font-weight:600;}
-.css-rv-level-n{font-size:18px;font-weight:700;}
-.css-rv-level-hint{font-size:11.5px;color:var(--text-muted);line-height:1.35;}
-.css-rv-level.css-rv-tone-danger .css-rv-level-n{color:#c92a2a;}
-.css-rv-level.css-rv-tone-warn .css-rv-level-n{color:#975a16;}
-.css-rv-level.css-rv-tone-muted .css-rv-level-n{color:#5f6b76;}
-.css-rv-level.css-rv-tone-done .css-rv-level-n{color:#1e5fae;}
-.css-rv-level.active.css-rv-tone-danger{border-color:#c92a2a;background:#fdf1f1;}
-.css-rv-level.active.css-rv-tone-warn{border-color:#c47f17;background:#fdf6ea;}
-.css-rv-level.active.css-rv-tone-muted{border-color:#8a939c;background:#f5f6f7;}
-.css-rv-level.active.css-rv-tone-done{border-color:#2490ef;background:#f3f8fe;}
-.css-rv-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
-.css-rv-toolbar .css-rv-hosp{width:auto;min-width:240px;max-width:360px;}
-.css-rv-count{font-size:12.5px;}
-.css-rv-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#f3f8fe;border:1px solid #cfe3fb;}
-.css-rv-bulk-n{font-weight:600;font-size:13px;margin-right:4px;}
-.css-rv-bulk .css-rv-bulk-note{flex:1;min-width:200px;}
-.css-rv-tablewrap{overflow-x:auto;border:1px solid var(--border-color);border-radius:10px;}
-.css-rv-tablewrap .css-table{margin:0;}
-.css-rv-table{table-layout:fixed;}
-.css-rv-table td{vertical-align:middle;}
-.css-rv-cb{text-align:center;}
-.css-rv-cb input{width:16px;height:16px;cursor:pointer;}
-.css-rv-row{cursor:pointer;}
-.css-rv-row:hover td{background:#f7fafe;}
-.css-rv-row.selected td{background:#eef5fd;}
-.css-rv-hospital{font-weight:600;font-size:13px;line-height:1.35;}
-.css-rv-what{font-weight:600;font-size:13px;}
-.css-rv-detail{font-size:12px;line-height:1.45;margin-top:2px;}
-.css-rv-money{font-weight:700;white-space:nowrap;}
-.css-rv-claims{font-size:13px;}
-.css-rv-pill{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap;}
-.css-rv-pill.css-rv-tone-danger{background:#fdecec;color:#c92a2a;}
-.css-rv-pill.css-rv-tone-warn{background:#fdf3e1;color:#975a16;}
-.css-rv-pill.css-rv-tone-ok{background:#e9f7ef;color:#237032;}
-.css-rv-pill.css-rv-tone-muted{background:#f3f4f6;color:#5f6b76;}
-.css-rv-note-text{font-size:12px;font-style:italic;margin-top:3px;color:var(--text-color);}
-.css-rv-foot{font-size:12px;margin:10px 16px 14px;}
-.css-rv-empty-small{padding:18px 16px;min-height:0;}
-.css-rv-table .btn-xs{white-space:nowrap;}
-.css-rv-casebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:4px 16px 12px;}
-.css-rv-casepos{font-weight:600;font-size:13px;}
-.css-rv-left{font-size:12.5px;}
-.css-rv-card{margin:0 16px 16px;border:1px solid var(--border-color);border-radius:12px;overflow:hidden;}
-.css-rv-card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;background:var(--subtle-fg,#f7f8f9);border-bottom:1px solid var(--border-color);}
-.css-rv-card-title{font-size:16px;font-weight:700;}
-.css-rv-card-hosp{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;}
-.css-rv-card-hosp .css-icon{width:16px;height:16px;color:#1e5fae;}
-.css-rv-col-title{font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px;}
-.css-rv-wrong{padding:14px 18px;border-bottom:1px solid var(--border-color);background:#fffafa;}
-.css-rv-wrong .css-rv-col-title{color:#c92a2a;}
-.css-rv-wrong ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:14px;line-height:1.45;}
-.css-rv-rule{font-size:12px;margin-top:8px;}
-.css-rv-claimsbox{padding:14px 18px;}
-.css-rv-ctable td,.css-rv-ctable th{white-space:nowrap;}
-.css-rv-doc-ok{font-weight:600;color:#237032;}
-.css-rv-doc-missing{font-weight:700;color:#c92a2a;}
-.css-rv-decide{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;padding:14px 18px;border-top:1px solid var(--border-color);background:var(--subtle-fg,#fbfbfc);}
-.css-rv-note-label{flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px;margin:0;font-size:12.5px;font-weight:600;}
-.css-rv-buttons{display:flex;gap:10px;flex-wrap:wrap;}
-.css-rv-decision{min-height:40px;padding:8px 16px;font-weight:700;border:1.5px solid;border-radius:10px;}
-.css-rv-bulk .css-rv-decision{min-height:32px;padding:4px 12px;font-size:12.5px;}
-.css-rv-decision.css-rv-tone-ok{background:#e9f7ef;color:#1d6b33;border-color:#7cc896;}
-.css-rv-decision.css-rv-tone-ok:hover{background:#d6f0df;}
-.css-rv-decision.css-rv-tone-warn{background:#fdf3e1;color:#8a5212;border-color:#e3b86c;}
-.css-rv-decision.css-rv-tone-warn:hover{background:#fae7c6;}
-.css-rv-decision.css-rv-tone-danger{background:#fdecec;color:#b02525;border-color:#ec9a9a;}
-.css-rv-decision.css-rv-tone-danger:hover{background:#fadada;}
-.css-rv-finished{display:flex;flex-direction:column;align-items:center;gap:8px;padding:36px 16px;text-align:center;}
-.css-rv-finished .css-icon{width:32px;height:32px;color:#2f9e5a;}
-.css-rv-finished-title{font-size:16px;font-weight:700;}
 .css-dq-table td{vertical-align:top;}
 .css-dq-org,.css-dq-what{font-weight:600;}
 .css-dq-sub{font-size:12px;margin-top:2px;line-height:1.45;}
@@ -3060,14 +2872,12 @@ class CentralSyncStatus {
 .css-ocard-key-wait{background:#fdf3e1;border-color:#ecc77c;}
 .css-ocard-key-ok{background:#e9f7ef;border-color:#9fd9b4;}
 .css-org-hint{font-size:12.5px;}
-.css-ocards .css-ocard .css-ocard-avatar{background:#eef5fd;color:#1e5fae;}
-.css-org-dialog .modal-dialog{width:65vw !important;max-width:65vw !important;min-width:760px;margin:16px auto;}
-.css-org-stats .css-who-open{border:1px solid transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;}
-.css-org-stats .css-who-open:hover{border-color:var(--border-color);}
+.css-ocards .css-ocard .css-ocard-avatar{background:color-mix(in srgb,var(--css-nav) 10%,var(--card-bg));color:var(--css-nav);}
+.css-org-stats .css-who-open{text-align:left;font:inherit;color:inherit;cursor:pointer;}
 .css-ocards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;padding:4px 16px 16px;}
 .css-ocards .css-ocard{display:flex;align-items:center;gap:10px;min-width:0;min-height:62px;padding:12px 14px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px;font:inherit;color:var(--text-color);text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s;}
 .css-ocards .css-ocard:hover{border-color:var(--gray-400,#c0c6cc);box-shadow:0 1px 3px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.05);}
-.css-ocards .css-ocard:focus-visible{outline:2px solid #2490ef;outline-offset:1px;}
+.css-ocards .css-ocard:focus-visible{outline:2px solid var(--css-nav);outline-offset:1px;}
 .css-ocard-head{display:flex;align-items:center;gap:10px;width:100%;min-width:0;}
 .css-ocard-avatar{flex:none;width:32px;height:32px;border-radius:50%;background:var(--gray-100,#f3f3f3);color:var(--gray-700,#525252);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;}
 .css-ocard-avatar .css-icon{width:16px;height:16px;}
@@ -3096,7 +2906,7 @@ class CentralSyncStatus {
 .css-ocard-total{border-top:1px solid var(--border-color);font-weight:600;}
 .css-ocard-label.css-ocard-total{padding-top:6px;}
 .css-org-tr{cursor:pointer;}
-.css-org-tr:focus{outline:2px solid #2490ef;outline-offset:-2px;}
+.css-org-tr:focus{outline:2px solid var(--css-nav);outline-offset:-2px;}
 .css-org-tr:hover .css-org-cell{text-decoration:underline;text-underline-offset:3px;}
 .css-org-cell{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .css-status-word{display:inline-flex;align-items:center;gap:8px;font-weight:600;}
@@ -3120,7 +2930,7 @@ class CentralSyncStatus {
 .css-one-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .css-flag-row{cursor:pointer;}
 .css-flag-row.open td{background:var(--subtle-fg,var(--bg-light-gray));}
-.css-flag-row:focus{outline:2px solid #2490ef;outline-offset:-2px;}
+.css-flag-row:focus{outline:2px solid var(--css-nav);outline-offset:-2px;}
 .css-flag-detail td{background:var(--subtle-fg,var(--bg-light-gray));padding-top:0 !important;}
 .css-flag-detail-grid{display:grid;grid-template-columns:2fr 2fr 1fr;gap:16px;font-size:13px;line-height:1.5;padding-bottom:4px;}
 .css-flag-detail-grid .css-muted{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;}
@@ -3148,7 +2958,7 @@ class CentralSyncStatus {
 .css-name-item:nth-child(3n){border-right:none;}
 .css-name-item:hover{background:var(--subtle-fg,var(--bg-light-gray));}
 .css-name-item:hover .css-name-text{text-decoration:underline;text-underline-offset:3px;}
-.css-name-item:focus-visible{outline:2px solid #2490ef;outline-offset:-2px;}
+.css-name-item:focus-visible{outline:2px solid var(--css-nav);outline-offset:-2px;}
 .css-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
 .css-name-old{color:#c2410c;font-size:12px;}
 .css-split-dot{width:9px;height:9px;border-radius:50%;flex:none;display:inline-block;}
@@ -3172,14 +2982,96 @@ class CentralSyncStatus {
 .css-org-name{display:block;font-size:14px;font-weight:700;color:var(--heading-color,var(--text-color));line-height:1.3;}
 .css-org-reported{font-size:12px;color:var(--text-muted);margin-top:3px;}
 .css-org-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
-.css-org-stats-wide{grid-template-columns:repeat(6,minmax(0,1fr));margin:12px 0 18px;}
-.css-org-stat{background:var(--subtle-fg,var(--bg-light-gray));border-radius:8px;padding:8px 10px;}
+.css-org-stat{background:var(--card-bg);border:1px solid color-mix(in srgb,var(--css-nav) 22%,var(--border-color));border-radius:8px;padding:8px 10px;box-shadow:0 1px 2px rgba(16,24,40,.06);}
+.css-sc{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:10px 14px;border-left-width:1px;border-radius:10px;text-align:left;font:inherit;color:inherit;}
+.css-sc-icon{flex:none;width:38px;height:38px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--css-nav) 12%,var(--card-bg));color:var(--css-nav);}
+.css-sc-icon .css-icon{width:19px;height:19px;}
+.css-sc-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;}
+.css-sc .css-org-stat-label{font-size:12.5px;}
+.css-sc .css-org-stat-value{font-size:20px;line-height:1.25;margin-top:0;}
+.css-sc .css-org-stat-money{margin-top:1px;}
+.css-sc-go{flex:none;font-size:24px;line-height:1;color:var(--css-nav);transition:transform .15s;}
+.css-sc-click{cursor:pointer;transition:background .15s,box-shadow .15s,border-color .15s;}
+.css-sc-click:hover{background:color-mix(in srgb,var(--css-nav) 5%,var(--card-bg));border-color:color-mix(in srgb,var(--css-nav) 45%,var(--border-color));box-shadow:0 2px 8px rgba(37,99,235,.14);}
+.css-sc-click:hover .css-sc-go{transform:translateX(2px);color:var(--css-nav);}
+.css-sc-click:focus-visible{outline:2px solid var(--css-nav);outline-offset:2px;}
+.css-sc.css-pt-card-on{background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));border-color:var(--css-nav);box-shadow:inset 0 0 0 1px var(--css-nav);cursor:default;}
+.css-sc.css-pt-card-on .css-sc-icon{background:var(--css-nav);color:var(--card-bg);}
+.css-sc-off{opacity:.7;}
+.css-sc-off .css-sc-icon{background:var(--bg-gray,#f3f3f3);color:var(--text-muted);}
+.css-hosp .css-table th{color:var(--css-nav);background:color-mix(in srgb,var(--css-nav) 7%,var(--card-bg));border-bottom-color:color-mix(in srgb,var(--css-nav) 18%,var(--border-color));}
+.css-hosp .css-block-head{background:color-mix(in srgb,var(--css-nav) 4%,var(--card-bg));}
+.css-hosp .css-pt-table a,.css-hosp .css-crumb:hover{color:var(--css-nav);}
+.css-hosp .css-pill-neutral{background:var(--bg-gray,#f3f3f3);color:var(--text-muted);}
+.css-hosp .css-pt-table td.css-pt-tight{white-space:nowrap;}
+.css-hosp .css-pt-table .css-pt-name{white-space:nowrap;}
+.css-pt-cards{grid-template-columns:repeat(var(--css-cols,3),minmax(0,1fr));}
+.css-org-stat-money .css-nw{display:inline;min-width:0;font-weight:inherit;color:inherit;white-space:nowrap;}
+.css-hosp .css-list-table .css-table{min-width:940px;}
+.css-hosp .css-dialog-heading{margin:16px 0 8px;}
+.css-hosp .css-org-detail-meta{margin-bottom:2px;}
+@media (max-width:900px){.css-org-stats.css-org-stats-money,.css-pt-cards{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:560px){.css-org-stats.css-org-stats-money,.css-pt-cards{grid-template-columns:minmax(0,1fr);}.css-pt-tools{width:100%;}.css-pt-tools input.css-pt-find{width:100%;}.css-pt-pager{justify-content:center;}}
 .css-org-stat-label{font-size:11.5px;color:var(--text-muted);font-weight:500;}
 .css-org-stat-money{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:3px;color:var(--text-color);}
 .css-org-stat-money span{display:inline-block;min-width:32px;font-weight:500;color:var(--text-muted);}
 .css-org-stat-value{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;}
 .css-org-detail-meta{font-size:13px;color:var(--text-muted);}
 .css-dialog-heading{font-size:14px;font-weight:600;margin:18px 0 10px;}
+.css-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;margin:4px 0 12px;}
+.css-back{margin-right:8px;font-weight:500;color:var(--css-nav);border-color:color-mix(in srgb,var(--css-nav) 30%,var(--border-color));}
+@media (max-width:560px){.css-crumbs a.css-crumb,.css-crumbs .css-crumb-sep{display:none;}}
+.css-pt-inline{scroll-margin-top:72px;}
+.css-pt-inline:not(:empty){margin-top:16px;}
+.css-two-tables{display:grid;grid-template-columns:1fr;gap:20px;align-items:start;margin-top:4px;}
+@media (min-width:1600px){.css-two-tables{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);}}
+.css-two-tables>div{min-width:0;}
+/* side by side, both boxes end on the same line; the shorter table's rows spread out */
+@media (min-width:1600px){.css-two-tables{align-items:stretch;}.css-two-tables>.css-tt{display:flex;flex-direction:column;}.css-two-tables>.css-tt>.css-list-table{flex:1;}.css-two-tables>.css-tt>.css-list-table>table{height:100%;}}
+.css-tt-a{--tt:#2563eb;}
+.css-tt-b{--tt:#0f766e;}
+[data-theme="dark"] .css-tt-a{--tt:#7aa2f7;}
+[data-theme="dark"] .css-tt-b{--tt:#5eead4;}
+.css-tt .css-dialog-heading{border-left:4px solid var(--tt);padding-left:10px;color:var(--tt);}
+.css-tt .css-dialog-heading .css-muted{color:var(--text-muted);}
+.css-tt .css-list-table{border:1px solid color-mix(in srgb,var(--tt) 40%,var(--border-color));max-height:none;}
+.css-hosp .css-tt .css-list-table .css-table{min-width:0;}
+.css-hosp .css-tt .css-table th{color:var(--tt);background:color-mix(in srgb,var(--tt) 12%,var(--card-bg));white-space:normal;vertical-align:bottom;}
+.css-tt .css-table th,.css-tt .css-table td{border:1px solid color-mix(in srgb,var(--tt) 18%,var(--border-color));padding-left:10px;padding-right:10px;}
+.css-tt .css-table tr>*:first-child{border-left:0;}
+.css-tt .css-table tr>*:last-child{border-right:0;}
+.css-tt .css-table thead tr:first-child>*{border-top:0;}
+.css-tt .css-table tbody tr:last-child>*{border-bottom:0;}
+.css-tt .css-amt-table .css-amt-total td{background:color-mix(in srgb,var(--tt) 6%,var(--card-bg));}
+@media (max-width:1599px){.css-hosp .css-tt .css-list-table .css-table{min-width:760px;}.css-tt .css-list-table{overflow-x:auto;}}
+.css-del-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--border-color);border-radius:8px;padding:10px 14px;background:var(--card-bg);}
+.css-del-line>svg{color:var(--text-muted);flex:none;width:16px;height:16px;}
+.css-del-line .btn{margin-left:auto;}
+.css-back:hover{color:var(--css-nav);background:color-mix(in srgb,var(--css-nav) 6%,var(--card-bg));}
+.css-crumb{color:var(--text-muted);}
+.css-crumb:hover{color:var(--text-color);text-decoration:underline;}
+.css-crumb-sep{color:var(--text-muted);}
+.css-crumb-now{font-weight:600;color:var(--text-color);}
+.css-pt-tools{display:flex;gap:8px;flex-wrap:wrap;}
+.css-pt-tools .css-pt-find{width:220px;}
+.css-pt-table{margin:16px 20px 0;border:1px solid var(--border-color);border-radius:var(--border-radius,8px);overflow-x:auto;}
+.css-pt-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px 16px;font-size:12.5px;}
+.css-pt-pages{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.css-pt-pages .btn-primary{background:var(--css-nav);border-color:var(--css-nav);color:var(--card-bg);}
+.css-pt-table .css-prow{cursor:pointer;}
+.css-pt-name{font-weight:600;color:var(--text-color);}
+.css-pt-sub{font-size:12px;margin-top:2px;}
+.css-pt-head .css-org-stats{margin-top:14px;}
+.css-pt-card{font:inherit;color:inherit;text-align:left;cursor:pointer;}
+/* Patients / Claims cards: label and number on the same line in every card. */
+.css-sc.css-pt-card{align-items:flex-start;}
+.css-pt-card .css-sc-go{align-self:center;}
+.css-pt-cards-wrap{margin-bottom:16px;}
+.css-pt-table .css-pt-focus{font-weight:700;}
+.css-pt-who .css-pt-big{font-size:18px;font-weight:700;color:var(--heading-color,var(--text-color));}
+.css-pt-flags{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px;}
+.css-pt-tag{display:inline-block;margin-top:3px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:600;background:var(--bg-orange);color:var(--text-on-orange);}
+.css-page>.css-block>.css-block-body>.css-pt-table{margin:16px 20px;}
 .css-dialog-foot{font-size:12px;margin:14px 0 0;}
 .css-quality-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;}
 .css-quality-card{padding:14px 16px;}
@@ -3191,7 +3083,6 @@ class CentralSyncStatus {
 .css-quality-caption{font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.4;}
 .css-quality-compact .css-quality-card{padding:10px 14px;}
 .css-quality-compact .css-quality-value{font-size:20px;margin-top:4px;}
-@media (max-width:900px){.css-org-stats-wide{grid-template-columns:repeat(3,minmax(0,1fr));}}
 @media (max-width:640px){.css-org-grid{grid-template-columns:minmax(0,1fr);}}
 
 /* context strip + status banner */
@@ -3208,7 +3099,7 @@ class CentralSyncStatus {
 .css-banner-line{margin-top:4px;color:var(--text-color);line-height:1.5;}
 .css-banner-actions{display:flex;gap:8px;flex-wrap:wrap;align-self:center;}
 .css-banner-actions:empty{display:none;}
-.css-fix{display:inline-block;color:var(--text-on-blue);background:var(--bg-blue);padding:4px 8px;border-radius:6px;font-size:12px;line-height:1.4;min-width:220px;}
+.css-fix{display:inline-block;color:var(--css-nav);background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));padding:4px 8px;border-radius:6px;font-size:12px;line-height:1.4;min-width:220px;}
 .css-reason-text{display:inline-block;font-size:12px;line-height:1.4;color:var(--text-muted);max-width:420px;word-break:break-word;}
 /* pills, dots, swatches */
 .css-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;}
@@ -3216,7 +3107,7 @@ class CentralSyncStatus {
 .css-pill-ok{background:var(--bg-green);color:var(--text-on-green);}
 .css-pill-warn{background:var(--bg-orange);color:var(--text-on-orange);}
 .css-pill-danger{background:var(--bg-red);color:var(--text-on-red);}
-.css-pill-info{background:var(--bg-blue);color:var(--text-on-blue);}
+.css-pill-info{background:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));color:var(--css-nav);}
 .css-type{display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap;}
 .css-swatch{width:10px;height:10px;border-radius:3px;flex:none;display:inline-block;}
 
@@ -3226,7 +3117,7 @@ class CentralSyncStatus {
 .css-kpi.css-clickable{cursor:pointer;transition:box-shadow .15s,transform .15s;}
 .css-kpi,.css-tile{transition:background-color .15s,border-color .15s;background:var(--card-bg) !important;border-color:color-mix(in srgb,var(--css-accent) 30%,var(--border-color)) !important;}
 .css-kpi:hover,.css-tile:hover{background:color-mix(in srgb,var(--css-accent) 10%,var(--card-bg)) !important;border-color:color-mix(in srgb,var(--css-accent) 40%,var(--border-color)) !important;}
-.css-kpi.css-clickable:focus-visible{outline:2px solid var(--primary,#2490ef);outline-offset:2px;}
+.css-kpi.css-clickable:focus-visible{outline:2px solid var(--css-nav);outline-offset:2px;}
 .css-kpi-top{display:flex;align-items:center;gap:10px;}
 .css-kpi-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;flex:none;background:var(--css-soft,var(--bg-gray));color:var(--css-ink,var(--text-on-gray));}
 .css-kpi-label{font-size:12.5px;color:var(--text-muted);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -3237,7 +3128,7 @@ class CentralSyncStatus {
 .css-tone-danger{--css-accent:#e03636;--css-soft:var(--bg-red);--css-ink:var(--text-on-red);}
 .css-tone-warn{--css-accent:#f59e0b;--css-soft:var(--bg-orange);--css-ink:var(--text-on-orange);}
 .css-tone-ok{--css-accent:#30a66d;--css-soft:var(--bg-green);--css-ink:var(--text-on-green);}
-.css-tone-info{--css-accent:#2490ef;--css-soft:var(--bg-blue);--css-ink:var(--text-on-blue);}
+.css-tone-info{--css-accent:var(--css-nav);--css-soft:color-mix(in srgb,var(--css-nav) 9%,var(--card-bg));--css-ink:var(--css-nav);}
 .css-tone-neutral{--css-accent:var(--gray-400,#98a2b3);--css-soft:var(--bg-gray);--css-ink:var(--text-on-gray);}
 .css-tone-rose{--css-accent:#e11d74;--css-soft:color-mix(in srgb,#e11d74 14%,var(--card-bg));--css-ink:#e11d74;}
 .css-tone-teal{--css-accent:#0d9488;--css-soft:color-mix(in srgb,#0d9488 14%,var(--card-bg));--css-ink:#0d9488;}
@@ -3249,7 +3140,7 @@ class CentralSyncStatus {
 .css-chart-row .css-block{margin-bottom:0;display:flex;flex-direction:column;}
 .css-chart-row .css-block-body{flex:1;display:flex;flex-direction:column;justify-content:center;}
 .css-block{min-width:0;background:var(--card-bg);border:1px solid var(--border-color);border-radius:var(--border-radius-lg,12px);margin-bottom:16px;overflow:hidden;box-shadow:var(--shadow-xs,none);}
-.css-block-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--border-color);flex-wrap:wrap;background:color-mix(in srgb,#2490ef 4%,var(--card-bg));}
+.css-block-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--border-color);flex-wrap:wrap;background:color-mix(in srgb,var(--css-nav) 4%,var(--card-bg));}
 .css-block-titles{min-width:0;}
 .css-block-head h3{font-size:15.5px;font-weight:700;margin:0;color:var(--heading-color,var(--text-color));letter-spacing:-0.01em;}
 .css-block-sub{font-size:12px;margin-top:2px;}
@@ -3272,7 +3163,9 @@ class CentralSyncStatus {
 
 /* tables */
 .css-table{width:100%;border-collapse:collapse;}
-.css-table th{font-size:12px;font-weight:600;color:var(--text-on-blue);padding:10px 20px;background:color-mix(in srgb,#2490ef 10%,var(--card-bg));border-bottom:1px solid color-mix(in srgb,#2490ef 25%,var(--border-color));white-space:nowrap;text-align:left;}
+.css-amt-table .css-amt-group td{font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em;background:var(--subtle-fg,var(--bg-light-gray));padding-top:8px;padding-bottom:8px;}
+.css-amt-table .css-amt-total td{font-weight:700;border-top:1px solid var(--border-color);}
+.css-table th{font-size:12px;font-weight:600;color:var(--css-nav);padding:10px 20px;background:color-mix(in srgb,var(--css-nav) 10%,var(--card-bg));border-bottom:1px solid color-mix(in srgb,var(--css-nav) 25%,var(--border-color));white-space:nowrap;text-align:left;}
 .css-table td{padding:11px 20px;border-bottom:1px solid var(--border-color);vertical-align:middle;}
 .css-table tbody tr:last-child td{border-bottom:none;}
 .css-table tbody tr:hover td{background:var(--subtle-fg,var(--bg-light-gray));}
